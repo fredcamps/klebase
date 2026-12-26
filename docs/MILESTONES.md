@@ -138,7 +138,7 @@ Deliverables
 - [ ] Every op carries a type tag (Put = 1, Delete = 2; 3 is reserved for SetHorizon in
       M3); an unknown type, 3 included, or a zero batch/op count is `ErrCorrupt`
 - [ ] Crash-loop seed count from the `KLEBASE_SEEDS` environment variable (200 when unset)
-- [ ] golangci-lint in CI (approved 2026-12-26)
+- [x] golangci-lint in CI (approved 2026-12-26)
 - [ ] One segment file named `<timeline>-<first_lsn>.wal`, with a fixed 29-byte header
       (magic, fmt, timeline, random segment_id, first_lsn, crc32c); crash-safe creation
       (create, sync file, sync directory); no preallocation; rotation and the 64 MiB cap
