@@ -1,0 +1,15 @@
+
+# type(scope): short summary
+#
+# Subject: lowercase, imperative mood, under 72 characters, no period.
+#   e.g. fix(wal): reject frame when crc covers truncated length
+#
+# Types:  feat | fix | refactor | docs | test | chore
+# Scopes: record | wal | sim | keys | engine | btree | mvcc | catalog | checkpoint
+#         seq | gc | repl | auth | api | client | bff | web | oracle | docs | build | ci
+#
+# Body (optional, skip for simple changes). Blank line after the subject,
+# then a short bullet list explaining WHY, not what:
+#   - ...
+#
+# Enable with: git config commit.template .gitmessage

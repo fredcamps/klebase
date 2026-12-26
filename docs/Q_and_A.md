@@ -1,0 +1,540 @@
+# Klebase Q&A
+
+Common questions about Klebase's design, grouped by the
+[DBMS layers](ARCHITECTURE.md#dbms-layers). Each question names the
+milestone it belongs to and where the full answer lives.
+
+**How to use it:** answer out loud first, then open the answer. If you cannot
+answer, read the linked section and try again the next day.
+
+Contents:
+[Storage engine: log and recovery](#storage-engine-log-and-recovery) ·
+[Storage engine: access methods](#storage-engine-access-methods) ·
+[Transactions and execution](#transactions-and-execution) ·
+[Query processing and transport](#query-processing-and-transport) ·
+[Replication and operations](#replication-and-operations) ·
+[Security](#security) ·
+[Design trade-offs](#design-trade-offs)
+
+---
+
+## Storage engine: log and recovery
+
+### 1. Why does the CRC cover the length field? (M1, ARCHITECTURE.md › WAL)
+<details><summary>Answer</summary>
+
+If the length were outside the checksum, a bit flip in it would make the
+reader take the wrong number of bytes as the body. The CRC would then be
+checked over the wrong range and might even pass by chance. Covering
+`segment_id ‖ len ‖ body` means a damaged length is caught: either the length
+check rejects it first, or the CRC fails with near certainty (a 32-bit CRC
+misses about 1 in 4 billion such errors).
+</details>
+
+### 2. Why is it safe to truncate everything after the first bad frame? (M1)
+<details><summary>Answer</summary>
+
+Only in one case: a bad frame in the **last** segment with no valid frame
+after it. A group is written only after the previous Sync returned, so at
+most the last frame can be unsynced, and an unsynced frame was never
+acknowledged. Nobody was told it was saved, so cutting it off loses nothing
+promised. A valid frame *after* a bad one means real corruption →
+`ErrCorrupt`, never truncation.
+</details>
+
+### 3. What should happen after `fsync` returns an error, and why not retry? (M1)
+<details><summary>Answer</summary>
+
+The log is poisoned: no more writes until a restart, and the caller gets
+"outcome unknown" (the data may or may not be on disk), never "aborted". On
+Linux a failed fsync can mark the dirty pages clean (fsyncgate, 2018), so a
+retry "succeeds" without writing anything. From M3, recovery also rewrites
+the last segment before the first append so those bytes become dirty again
+(known issue 22).
+</details>
+
+### 4. How do you tell a torn tail from corruption in the middle of the log? (M1)
+<details><summary>Answer</summary>
+
+After a bad frame (len or CRC failure), scan every later offset for a
+candidate frame (fmt matches, `len ≤ max_frame_bytes` and ≤ remaining bytes)
+and CRC-check only candidates. No valid frame after it → torn tail,
+truncate. A valid frame after it → corruption. The CRC includes the random
+`segment_id`, so old bytes or copied frames cannot pass by accident.
+</details>
+
+### 5. Why can't the log detect a bit flip in its last synced frame? (M1)
+<details><summary>Answer</summary>
+
+A flipped last frame looks exactly like a torn tail: a bad frame with
+nothing valid after it. The log cannot tell "was never fully written" from
+"was written and later damaged", so it truncates. That holds for any log that
+syncs once per commit; a second synced commit pointer could tell them apart,
+at the cost of a second fsync per group. The design documents this
+limit instead of claiming to detect it; the replica can still hold the
+frame (known issue 9).
+</details>
+
+### 6. Why does the frame CRC include the segment id, and what does it cost the replica? (M1)
+<details><summary>Answer</summary>
+
+Old frames left in reused space or frames from another file then fail their
+CRC, so the resync scan cannot mistake them for real data. The cost: the
+stored CRC is different on every node, so the replica re-frames each shipped
+frame with its own `segment_id`, and the replication handshake compares the
+wire CRC, `crc32c(len ‖ body)`, instead (known issue 9).
+</details>
+
+### 7. Is Klebase's recovery like ARIES? (M1–M3, ARCHITECTURE.md › DBMS layers)
+<details><summary>Answer</summary>
+
+No: it is redo-only, with no undo and no compensation records. Only
+committed data ever reaches the log (one frame = one whole group, written
+and synced before anything is acknowledged or applied), and the tree on disk
+is never written with uncommitted data ("no steal"). Recovery loads the
+newest valid checkpoint and replays complete frames after it.
+</details>
+
+### 8. What is the difference between a failed fsync and a lost fsync? (M1, GLOSSARY.md › Lost fsync)
+<details><summary>Answer</summary>
+
+A failed fsync returns an error: Klebase sees it and poisons the log. A lost
+(lying) fsync returns success but the data is not durable, for example a
+drive cache that is not flushed. No software can detect that; Klebase does
+not survive it and says so. On macOS, plain `fsync` does not flush the drive
+cache; `F_FULLFSYNC` does, and Go's `File.Sync` uses it there.
+</details>
+
+### 9. Why does creating a segment need a directory sync? (M1, GLOSSARY.md)
+<details><summary>Answer</summary>
+
+A file's name lives in its directory. Syncing the file persists its content,
+not the directory entry, so after a crash the file can vanish. Creation is
+therefore: create → Sync file → Sync directory, and only then write frames. A
+header-only last segment found at startup is deleted and re-created.
+</details>
+
+### 10. How do you test crash safety without pulling the plug? (M1, ARCHITECTURE.md › Tier 5)
+<details><summary>Answer</summary>
+
+Everything that touches the disk goes through `pkg/sim`. MemFS keeps synced
+bytes and, on a simulated crash, keeps any subset of unsynced 4 KiB pages,
+in any order, possibly garbled. A seeded random source makes each run
+replay byte for byte. 10,000 seeds run against an oracle; deliberately
+removing the fsync must make the test fail, which proves the test works.
+</details>
+
+### 11. Is Klebase block storage? (GLOSSARY.md › Storage and durability)
+<details><summary>Answer</summary>
+
+No. It stores data in files (WAL segments and checkpoints) through a
+filesystem, and its 4 KiB pages are file offsets. In production those files
+should sit on block storage that honours `fsync` (local SSD, EBS), not NFS,
+FUSE or object storage, which has no `fsync` at all.
+</details>
+
+---
+
+## Storage engine: access methods
+
+### 12. Why do length-prefixed keys break range scans? (M2, ARCHITECTURE.md › Key encoding)
+<details><summary>Answer</summary>
+
+Byte order then sorts by length first: "b" (length 1) sorts before "aa"
+(length 2). Klebase uses `enc(s)`: each `0x00` becomes `0x00 0xFF`, followed
+by the terminator `0x00 0x01`. Order is preserved and no key is a prefix of
+another key's encoding.
+</details>
+
+### 13. Why can a reader walk an old root without any lock? (M2)
+<details><summary>Answer</summary>
+
+Nodes are immutable. A write copies the path from leaf to root and publishes
+a new snapshot with one atomic pointer store. A reader loads the pointer
+once and walks a tree that can never change under it; Go's GC frees old
+nodes when no reader can reach them.
+</details>
+
+### 14. Why is `end_lsn` not stored? (M2)
+<details><summary>Answer</summary>
+
+Versions are stored newest first under `key ‖ ^begin_lsn`, so a version ends
+where the next newer one begins. Storing `end_lsn` would mean rewriting the
+old version on every update, which a copy-on-write tree makes expensive. A
+read at X is one seek: the first version with `begin_lsn ≤ X`.
+</details>
+
+### 15. Why does the space tag come after the store prefix? (M2)
+<details><summary>Answer</summary>
+
+`db_id ‖ store_id ‖ space` keeps all of one store's data, primary records
+and secondary index entries, in one contiguous key range. Dropping or
+sweeping a store is then one range, and a scan of one store never crosses
+into another.
+</details>
+
+### 16. Why is there no buffer manager? (M6, ARCHITECTURE.md › DBMS layers)
+<details><summary>Answer</summary>
+
+In Stage 1 the tree lives in memory; the disk holds only the log and
+checkpoints, so there are no pages to cache. Stage 2 (M6) adds 4 KB
+copy-on-write pages with a page cache (pointer-free slab, clock eviction)
+and a reader registry so freed pages wait for older readers. Copy-on-write
+reduces flush ordering to one rule: sync the new pages, then the meta page
+that points to them; there is no per-page "log before page" rule and no
+pinning of pages a writer is changing in place.
+</details>
+
+---
+
+## Transactions and execution
+
+### 17. Is Klebase ACID? (README.md › ACID, in short)
+<details><summary>Answer</summary>
+
+ACID per batch, with snapshot isolation. Atomic: a batch lives whole inside
+one checksummed frame. Consistent: the client states rules as conditions
+(`must_not_exist`, expected version). Isolated: reads see one snapshot.
+Durable: acknowledged only after fsync. SDK transactions are serializable
+for point reads (`Get`). One batch, and so one transaction, covers one store.
+</details>
+
+### 18. Two batches in the same group check the same key. What stops both committing? (M3)
+<details><summary>Answer</summary>
+
+The sequencer validates each batch against committed state ∪ the writes of
+earlier batches in the same group (the group overlay). The second batch sees
+the first one's write, its condition fails, and it gets `ABORTED`.
+</details>
+
+### 19. How could a snapshot read see half of a batch, and how is that prevented? (M3)
+<details><summary>Answer</summary>
+
+If the tree were published after each op, a reader could load a root that
+has some ops of a batch and not others. mvcc applies the whole group and
+publishes `{snapshot, lsn, gc_horizon}` with one atomic store, and
+`applied_lsn` moves only after the whole group.
+</details>
+
+### 20. Why must GC run inside the sequencer? (M3)
+<details><summary>Answer</summary>
+
+The sequencer is the only thing that changes the tree, so GC as a budgeted
+maintenance step cannot race a commit. GC is not logged, so it may never
+change a read at any X ≥ the published `gc_horizon`; every replica runs it
+up to the horizon it received through `SetHorizon`.
+</details>
+
+### 21. Why are store ids never reused? (M3)
+<details><summary>Answer</summary>
+
+A dropped store's versions may still exist until the sweep removes them. A
+new store with the same id would suddenly "see" those old versions. Ids
+come from a counter, so a new store always starts empty.
+</details>
+
+### 22. Why do SDK transactions need no Begin RPC, and what anomaly remains? (M4a)
+<details><summary>Answer</summary>
+
+Begin only fixes a `read_lsn`; reads use snapshots and writes are buffered
+in the SDK. Commit sends one Batch with `unmodified_since(read_lsn)` on every
+key read or written. The server keeps no transaction state, so replicas and
+promotes are unaffected. Remaining anomaly: phantoms, because ranges read
+with Scan are not re-validated.
+</details>
+
+### 23. Why is there no lock manager? (ARCHITECTURE.md › DBMS layers)
+<details><summary>Answer</summary>
+
+One goroutine applies every write, readers use immutable snapshots, and
+conflicts are found at commit (optimistic validation). Nothing ever waits
+for a lock, so there are no deadlocks; the price is that conflicting
+transactions abort and retry instead of queueing.
+</details>
+
+### 24. Optimistic vs pessimistic concurrency control: why optimistic? (M3, ARCHITECTURE.md › Not built)
+<details><summary>Answer</summary>
+
+Pessimistic (two-phase locking): take a lock before reading or writing,
+hold it until commit, and others wait; deadlocks are possible, so a lock
+manager detects them. Optimistic: read without locks, buffer writes, and
+check at commit that nothing read has changed; if it has, abort and retry.
+Klebase is optimistic because one sequencer applies every write: locks held
+by a slow client would stall it for everyone, and snapshots already give
+readers a consistent view for free.
+</details>
+
+### 25. When does optimistic concurrency control perform badly? (M3)
+<details><summary>Answer</summary>
+
+Under high contention on the same keys. Every conflicting transaction does
+its work and is then aborted, so a hot key can make long transactions retry
+again and again, or even starve; pessimistic locking would queue them
+instead. Mitigations: keep transactions short, retry with backoff, and turn
+a read-modify-write into one conditional Batch (compare-and-set).
+</details>
+
+### 26. What is backward validation, and which kind does Klebase use? (M4a)
+<details><summary>Answer</summary>
+
+Backward validation checks a committing transaction against transactions
+that already committed since it started; forward validation checks it
+against transactions still running. Klebase uses backward validation:
+`unmodified_since(read_lsn)` asks "did anyone commit a newer version of this
+key after I read it?", and the sequencer answers from committed state plus
+the group overlay. Nothing about running transactions is needed, so the
+server keeps no transaction state.
+</details>
+
+### 27. What is write skew, and does Klebase prevent it? (ARCHITECTURE.md › Tier 2)
+<details><summary>Answer</summary>
+
+Two transactions read overlapping data, write different keys, and together
+break a rule neither broke alone (two doctors both going off call). Plain
+snapshot isolation allows it. Klebase prevents it for keys read with `Get`,
+because those keys are checked at commit; it does not for ranges (phantoms).
+</details>
+
+### 28. How does `Insert` give key uniqueness? (M4a)
+<details><summary>Answer</summary>
+
+`Insert(k, v)` is `Put` plus the condition `must_not_exist(k)`. If the key
+exists the batch fails with `ABORTED`. `Put` stays an upsert. Unique field
+values (one account per email) need unique indexes, after M5.
+</details>
+
+---
+
+## Query processing and transport
+
+### 29. Why is there no query optimizer? (ARCHITECTURE.md › DBMS layers)
+<details><summary>Answer</summary>
+
+A key-value request is already a plan: a point or a range on one store's
+key prefix, and the caller names any index. Query processing is decoding,
+validation, and name and permission resolution; routing belongs to the
+execution layer. SQL on top would be a separate layer.
+</details>
+
+### 30. Why Connect-RPC on one port, and why no built-in TLS? (M4a)
+<details><summary>Answer</summary>
+
+One port serves HTTP/1.1 and h2c (`http.Server.Protocols`, standard
+library), so browsers, grpcurl and the Go SDK all work. TLS ends at a proxy
+(Caddy, nginx, Envoy), which handles certificates and reload better. The
+server warns whenever it listens on a non-loopback address, because it
+cannot tell whether a proxy is in front of it.
+</details>
+
+### 31. What does a TLS-terminating proxy protect, and what does it leave open? (M4a)
+<details><summary>Answer</summary>
+
+It protects traffic between client and proxy. The hop from proxy to node is
+plain, so it must stay on loopback or a trusted network, and the proxy can
+read every token and value.
+</details>
+
+### 32. Why does `pkg/client` redirect only to addresses it was configured with? (M4a, issue 28)
+<details><summary>Answer</summary>
+
+A replica answers a write with the primary's address. If the SDK followed
+any address with its bearer token, a spoofed node could harvest tokens and
+the BFF would become an SSRF relay.
+</details>
+
+---
+
+## Replication and operations
+
+### 33. What data can be lost on failover, and why? (M4a)
+<details><summary>Answer</summary>
+
+Writes the old primary acknowledged but had not yet shipped. Replication is
+asynchronous: the primary acknowledges after its own fsync, not the
+replica's. Synchronous replication would remove that window at the cost of
+latency and of availability when the replica is down.
+</details>
+
+### 34. Why can a dead replica take down a primary, and how is that prevented? (M4a)
+<details><summary>Answer</summary>
+
+If the primary kept WAL until every replica acknowledged it, a dead replica
+would make the disk fill up. Retention is capped (`max_wal_bytes`); a
+replica that falls behind gets `OUT_OF_RANGE` and re-seeds from a
+checkpoint.
+</details>
+
+### 35. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M4a)
+<details><summary>Answer</summary>
+
+The empty primary bootstraps a new database. If the healthy replica
+re-seeded automatically it would delete the only good copy. A random
+`cluster_id` in the handshake shows the histories differ; the replica stops
+and waits for an operator's `--reseed` (known issue 23).
+</details>
+
+### 36. How does read-your-writes work across nodes? (M4a)
+<details><summary>Answer</summary>
+
+A write returns a token (its LSN). The SDK sends `AT_LEAST(token)` with
+later reads; a replica waits, bounded, until its applied LSN reaches it,
+else `DEADLINE_EXCEEDED`. After a promote, a token from another timeline is
+rejected, because an LSN alone does not prove a shared history (issue 9).
+</details>
+
+### 37. What is split brain, and how does Klebase avoid it? (DEPLOYMENT.md)
+<details><summary>Answer</summary>
+
+Two nodes both accept writes with diverging histories, e.g. Kubernetes
+restarts a crashed old primary after a manual promote. Defence: fencing.
+Roles come from one controlled source, never the pod number; a `fenced` role
+serves nothing; a node that finds a different history on its peer refuses
+writes (known issue 18). Automatic failover needs consensus (Raft, M7).
+</details>
+
+### 38. Why is promote a restart, not an RPC? (ARCHITECTURE.md › Routing)
+<details><summary>Answer</summary>
+
+No token or bug can trigger it over the network, and the promoted node runs
+normal startup recovery before it accepts writes, then starts a new timeline.
+</details>
+
+---
+
+## Security
+
+### 39. How does the replica verify a session token it never issued? (M4b)
+<details><summary>Answer</summary>
+
+The token is `user_id ‖ token_epoch ‖ expiry ‖ HMAC`, signed with a key every
+node has. Any node checks the HMAC without a session table, then reads the
+user's grants and `token_epoch` at its applied LSN. Revoking costs a
+replicated write (`LogoutAll` bumps `token_epoch`), and a lagging replica
+sees it late (known issues 10 and 26).
+</details>
+
+### 40. Why does closing a session not revoke its token? (M4b)
+<details><summary>Answer</summary>
+
+Stateless tokens cannot be revoked one at a time without a session table.
+`sess.Close()` only forgets the token; it stays valid until it expires
+(12 h). `LogoutAll` ends every token of the user by bumping `token_epoch`.
+</details>
+
+### 41. Why does Login time not reveal whether a user exists? (M4b)
+<details><summary>Answer</summary>
+
+Unknown users are checked against a dummy hash, so both cases spend the same
+PBKDF2 time, and both get the same `UNAUTHENTICATED` message.
+</details>
+
+### 42. Why PBKDF2 at 600,000 iterations, and why not Argon2id? (M4b)
+<details><summary>Answer</summary>
+
+A slow hash makes guessing from a stolen hash expensive; 600k is OWASP's
+figure for PBKDF2-SHA256. `crypto/pbkdf2` is in the Go standard library;
+Argon2id would add `golang.org/x/crypto`. A cap on concurrent hashes keeps
+Login from starving the node's CPU (known issue 29).
+</details>
+
+### 43. What does the BFF protect against XSS, and what can it not? (M5)
+<details><summary>Answer</summary>
+
+The Klebase token stays in the BFF; the browser holds only an `HttpOnly`,
+`Secure`, `SameSite=Strict` cookie, plus a strict CSP with Trusted Types.
+Injected script cannot steal the token, but it can still act inside the open
+session. No design removes XSS completely.
+</details>
+
+### 44. Why are secrets in files, never in flags? (M4a)
+<details><summary>Answer</summary>
+
+Flags appear in `ps` output and shell history. Klebase reads secrets from
+files named in `klebase.conf` and refuses to start if a secret file is
+readable by group or others.
+</details>
+
+---
+
+## Design trade-offs
+
+### 45. Why a single writer? (ARCHITECTURE.md › Design decisions)
+<details><summary>Answer</summary>
+
+One goroutine orders every write: no locks in the write path, one LSN
+sequence, and the same apply code for recovery and the replica. Group
+commit amortises fsync, so throughput is about group size ÷ fsync latency
+(batches per second), not limited by the number of writers.
+</details>
+
+### 46. Why copy-on-write instead of in-place updates? (M2)
+<details><summary>Answer</summary>
+
+Readers get immutable snapshots for free: no read locks. Time travel needs no
+extra structure: versions live in the key (`key ‖ ^begin_lsn`), so the
+current snapshot answers a read at any X ≥ gc_horizon; old roots are not kept. The price is copying the path on every write and
+relying on GC (Stage 1) or a reader registry (Stage 2) to free old nodes.
+</details>
+
+### 47. Why users and grants inside the database? (ARCHITECTURE.md › Design decision 9)
+<details><summary>Answer</summary>
+
+They get MVCC, replication and recovery for free, and one set of rules
+covers Go programs and the browser. The cost: auth state on a lagging
+replica is stale, so it refuses user authentication past a lag limit.
+</details>
+
+### 48. Why can't the live WAL go to object storage? (M8, ARCHITECTURE.md › Tier 4)
+<details><summary>Answer</summary>
+
+The WAL needs small appends and `fsync` before every acknowledgement. Object
+storage replaces whole objects and has no `fsync`; one Put per commit would
+cost tens of milliseconds and many requests. So the live WAL stays on block
+storage, and only finished segments and checkpoints are archived (M8).
+</details>
+
+### 49. What is the recovery point objective with the archive, and what sets it? (M8)
+<details><summary>Answer</summary>
+
+The recovery point objective (RPO) is how much committed data a restore can
+lose. With the archive alone, it is everything since the last segment was
+archived. A segment is archived only once it is finished, so the RPO is set
+by how long a segment stays open: its size cap and the write rate. A
+time-based rotation (close a segment after N seconds) would bound the RPO
+by time. The replica, if alive, still holds the newer frames.
+</details>
+
+### 50. What does `O_DIRECT` remove, and what must the database then do itself? (M9)
+<details><summary>Answer</summary>
+
+It removes the OS page cache from the path: no double caching and no
+kernel deciding when to write back. In exchange, the database must use
+aligned buffers and sizes (4 KiB), keep its own cache (the Stage 2 page
+cache), and order its own flushes. `O_DIRECT` alone does not make a write
+durable; a flush is still needed for the drive's cache. Linux and FreeBSD
+have it; macOS does not (it has `F_NOCACHE` instead).
+</details>
+
+### 51. Why does the WAL stay a file in M9? (M9)
+<details><summary>Answer</summary>
+
+The WAL is small sequential appends with an fsync per group, which the
+filesystem already handles well, and its segment files, directory syncs and
+crash model are tested since M1. Pages gain from skipping the page cache
+because the page store caches them itself; the WAL is written once and read
+back only sequentially (at recovery and by WatchWAL for replica catch-up), so
+it gains little, and moving it would mean rebuilding
+the most tested part of the system.
+</details>
+
+### 52. What would you build next, and why? (MILESTONES.md › Stretch)
+<details><summary>Answer</summary>
+
+The on-disk copy-on-write tree (M6), to remove the memory limit, then Raft
+failover (M7) to remove manual promote and split-brain risk. M6 keeps the
+engine interface, so the M2–M4b tests run unchanged; M7 changes the
+sequencer and replica tests (validation moves to apply time) and needs a
+third node, because a majority of two is both. Then an object-store
+archive with point-in-time recovery (M8), and a raw block device page store
+(M9).
+</details>

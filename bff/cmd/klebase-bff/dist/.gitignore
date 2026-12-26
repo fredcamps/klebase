@@ -1,0 +1,4 @@
+# Web build output (from web/), embedded with //go:embed all:dist.
+# Keep this folder in git, never its contents.
+*
+!.gitignore

@@ -1,0 +1,14 @@
+# Personal Claude Code settings and backups
+CLAUDE.local.md
+
+# Go
+/bin/
+*.test
+*.out
+
+# OS
+.DS_Store
+
+# Coverage
+coverage.out
+

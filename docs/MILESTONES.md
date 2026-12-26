@@ -1,0 +1,562 @@
+# Klebase Milestones
+
+Each milestone ends with something that runs and a test that proves it.
+Design details live in [ARCHITECTURE.md](ARCHITECTURE.md); this file tracks
+what gets built, in what order, and how we know it is done. Terms are
+explained in the [glossary](GLOSSARY.md). Every milestone's review questions,
+with answers, are collected in [Q_and_A.md](Q_and_A.md).
+
+| Milestone | Theme | Target | Status |
+|---|---|---|---|
+| M0 | Design and repository skeleton | Week 0 | Done |
+| M1 | Write-ahead log and crash simulation | 2026-12-30 | In progress |
+| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 (demo) | Not started |
+| M3 | Sequencer, transactions, GC, checkpoints | After demo | Not started |
+| M4a | API, Go SDK and asynchronous replica | After demo | Not started |
+| M4b | Users, grants and sessions | After M4a | Not started |
+| M5 | Web IDE, metrics, README, demo | After demo | Not started |
+| M5+ | Secondary and unique indexes, IndexScan | After M5 | Deferred |
+| M6 | Stretch: on-disk copy-on-write B+tree | After M5 | Optional |
+| M7 | Stretch: Raft-based failover | After M6 | Optional |
+| M8 | Stretch: object-store archive and point-in-time recovery | After M5 (needs only M3) | Optional |
+| M9 | Stretch: block device page store | After M6 | Optional |
+
+Demo target: M1 + M2 working and tested by 2027-01-05. M3 onwards continues
+after the demo.
+
+Rule: M1–M5 are the core project. Stretch milestones only start after M5 ships.
+
+---
+
+## Feature overview
+
+One line per feature. Details and done criteria are in the milestone sections below.
+
+### Planned (core)
+
+| Feature | Milestone |
+|---|---|
+| Checksummed WAL (one segment) with crash recovery; fuzzed decoder | M1 |
+| Simulated filesystem: crashes, torn writes, failed fsyncs, bit flips (`pkg/sim`) | M1 |
+| Copy-on-write B+tree; order-preserving keys with `db_id ‖ store_id` prefixes | M2 |
+| MVCC snapshot reads and time-travel reads | M2 |
+| Context-cancellable reads (30 s RPC deadline in M4a) | M2 |
+| Single-writer sequencer with group commit | M3 |
+| Compare-and-set batches, all-or-nothing | M3 |
+| Incremental MVCC garbage collection | M3 |
+| Checkpoints, WAL rotation and retention | M3 |
+| Stores: create, drop, list (catalog in the system database) | M3 |
+| Connect-RPC API | M4a |
+| Replica token for WatchWAL, AckWAL and FetchCheckpoint | M4a |
+| Auth inside the database: users, PBKDF2 passwords, HMAC session tokens, grants per store | M4b |
+| User admin RPCs; the SDK `Session` logs in | M4b |
+| Request and connection limits, config file, graceful shutdown | M4a |
+| Interactive transactions in the Go SDK (optimistic) | M4a |
+| SDK `Insert`: create-only write that fails if the key exists | M4a |
+| Asynchronous read replica with re-seeding and manual promote | M4a |
+| Read-your-writes with `AT_LEAST(token)` | M4a |
+| Web IDE: record editor, time-travel slider, replication panel | M5 |
+| BFF (separate module): UI-shaped `bff.v1` API, HttpOnly sessions, CSP; `--demo` node control | M5 |
+| OpenMetrics endpoint and one benchmark | M5 |
+
+### Stretch (after M5)
+
+| Feature | Milestone |
+|---|---|
+| Secondary and unique indexes, IndexScan | M5+ |
+| On-disk copy-on-write B+tree: 4 KB pages, page cache, safe page reuse | M6 |
+| Raft-based automatic failover | M7 |
+| Object-store archive of WAL segments and checkpoints; point-in-time recovery | M8 |
+| Stage 2 page store on a raw block device (`O_DIRECT`) | M9 |
+| Kubernetes deployment: StatefulSet, fencing (issue 18), see [DEPLOYMENT.md](DEPLOYMENT.md) | After M5 |
+
+### Deliberately not built
+
+Sharding · bounded-staleness reads · locking transactions · server-side transaction
+sessions · range (phantom) validation · built-in TLS and client certificates
+(use a proxy) · login by certificate · disk watermarks · PITR (until M8) ·
+foreign keys / table relations · engine per store · multiple databases ·
+renaming stores · in-process (embedded) client · query language and optimizer ·
+buffer manager (until M6).
+Reasons: see "Deliberately not built" in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## M0 — Design and repository skeleton
+
+**Done** (first commit)
+
+- [x] Architecture blueprint (`docs/ARCHITECTURE.md`)
+- [x] Go module, `.gitignore`, Claude Code settings
+- [x] Commit message template (`.gitmessage`, Conventional Commits);
+      enable with `git config commit.template .gitmessage`
+- [x] Pull request template (`.github/pull_request_template.md`): what, why,
+      design notes, fault scenarios and oracle checks touched, checklist
+- [x] Git repository re-initialised and first commit
+- [x] `README.md` with a one-paragraph pitch and a link to the architecture
+- [x] CI: gofmt, go vet, golangci-lint, go test -race for both modules
+
+---
+
+## M1 — Write-ahead log and crash simulation
+
+**Goal:** a log that never loses an acknowledged record, proven by a
+simulated crash loop.
+
+**In plain words:** you build the part that remembers. Every change is written
+to a file and confirmed by the disk before anyone is told "saved". A fake disk
+then pulls the plug at random moments, 10,000 times, and after each restart the
+test checks that nothing that was confirmed went missing.
+*Demo:* write 1,000 records, crash mid-write, restart: all confirmed records are
+back, and the half-written last one is cleanly cut off.
+
+Deliverables
+- [ ] `pkg/sim`: `FS`, `File` and `Rand` interfaces; `OSFS` and `crypto/rand` (real),
+      `MemFS` and a seeded source (simulated), so a seed replays byte for byte
+- [ ] `internal/record`: Group, Batch and Op types, shared by wal, mvcc, sequencer and replica
+- [ ] `MemFS` crash model: synced bytes always survive; bytes written after the last
+      Sync survive as any subset of their pages, in any order, each possibly garbled;
+      a page shared with synced bytes loses or garbles only the bytes past the synced
+      size; fsync can fail and a write can fail or be short (returns an error; the log
+      is poisoned); crash at any operation; bit flips; 4 KiB pages;
+      create and delete survive a crash only after a Sync of the directory
+      (before that, either outcome); after a crash a file's size is anywhere from its
+      synced size to its written size, and unpersisted pages inside it read as zeros; an
+      unsynced truncate may revert on a crash (the old bytes can reappear)
+- [ ] `internal/wal` frame format: one frame per group, `[len | crc32c(segment_id‖len‖body) | body]`,
+      body = `fmt | first_lsn | commit_unix_ms | batch_count | batches…`;
+      op = `type | db_id | store_id | key_len u16 | key | value_len u32 | value`;
+      big-endian; `len ≤ max_frame_bytes` (8 MiB constant)
+- [ ] Recovery: an LSN gap is `ErrCorrupt`; truncate only a torn
+      tail, then Sync the file before the first append; resync scan with candidate checks after a bad frame (bad = len or CRC
+      failure); a CRC-valid frame that fails to decode is `ErrCorrupt`; a last segment no
+      longer than its header is deleted, valid header or not; if no segment is left (or the
+      directory is empty), a new one is created through the creation steps (first_lsn 1); refuse to start with `ErrCorrupt` on corruption elsewhere
+- [ ] `Append(group)`: one frame, one write + one `File.Sync` per group
+- [ ] Failed write or sync poisons the log; callers get "outcome unknown", never
+      "aborted"; oversized frames rejected before any allocation
+- [ ] Every op carries a type tag (Put = 1, Delete = 2; 3 is reserved for SetHorizon in
+      M3); an unknown type, 3 included, or a zero batch/op count is `ErrCorrupt`
+- [ ] Crash-loop seed count from the `KLEBASE_SEEDS` environment variable (200 when unset)
+- [ ] golangci-lint in CI (approved 2026-12-26)
+- [ ] One segment file named `<timeline>-<first_lsn>.wal`, with a fixed 29-byte header
+      (magic, fmt, timeline, random segment_id, first_lsn, crc32c); crash-safe creation
+      (create, sync file, sync directory); no preallocation; rotation and the 64 MiB cap
+      move to M3
+
+Done when
+- A crash-loop test over 10,000 seeds never loses an acknowledged record
+- On seeds without bit flips, recovery always succeeds (never `ErrCorrupt`), and the
+  recovered log is the acknowledged frames plus at most the one frame in flight at
+  the crash, byte for byte
+- A group answered "outcome unknown" is present or absent after recovery as one frame
+  (all its batches or none), and only at its assigned LSNs
+- Every single-bit flip in a frame is detected as a bad frame (by the length check or the CRC)
+- A bit flip in any synced frame except the last is reported as `ErrCorrupt`;
+  the last-frame case is documented as undetectable
+- A torn tail persisted out of order is truncated; a valid frame after a bad one
+  is `ErrCorrupt`
+- A frame CRC'd with another segment's id fails its CRC, wherever it is found
+- A CRC-valid frame that fails to decode is `ErrCorrupt`, never truncated
+- Every single-bit flip in a segment header is detected; a header-only file left by a
+  crash or a failed Sync during segment creation is deleted, and a new segment is
+  created before the first append
+- Deliberately removing the fsync makes the crash-loop test fail
+- A unit test shows `len > max_frame_bytes` is rejected before the body is allocated
+
+Concepts to study first
+- Torn writes, page cache, what `fsync` guarantees (and macOS `F_FULLFSYNC`)
+- Out-of-order page persistence; why one group is one frame
+- CRC32C and what a checksum can and cannot detect
+- PostgreSQL "fsyncgate" (2018)
+
+Review questions
+1. Why does the CRC cover the length field?
+2. Why is it safe to truncate everything after the first bad frame?
+3. What should happen after `fsync` returns an error, and why not retry?
+4. How do you tell a torn tail from corruption in the middle of the log?
+5. Why can no log detect a bit flip in its last synced frame?
+6. Why does the frame CRC include the segment id, and what does that cost the replica?
+
+---
+
+## M2 — Copy-on-write B+tree and snapshot reads
+
+**Goal:** an in-memory B+tree written from scratch, with MVCC versions and
+lock-free snapshot reads.
+
+**In plain words:** you build the part that finds things. Keys are kept sorted
+in a tree, and a change never edits a node in place: it copies the path and
+makes a new root. Old roots stay valid, so a reader can look at the data "as of
+version X" without locks while writes continue.
+*Demo:* put `user:42` = "Anna" at version 900 and "Ana" at version 1001;
+reading at 950 returns "Anna", reading at 1001 returns "Ana".
+
+Deliverables
+- [ ] Carried over from M1: fuzz test for the WAL frame decoder (`go test -fuzz`)
+- [ ] Carried over from M1: CI runs a few hundred crash-loop seeds on every push and
+      10,000 nightly (the first crash loop passes in M1), a short fuzz run, the `go list`
+      import check and a job timeout
+- [ ] Order-preserving key encoding (`enc()`) in `internal/keys` with `db_id u32 ‖ store_id u32`
+      prefixes, newest-version-first ordering (index keys wait for M5+)
+- [ ] Key-space tag byte after the store prefix (0x01 primary, 0x02 secondary);
+      an unknown tag is `ErrCorrupt`
+- [ ] `internal/engine`: the `engine.Snapshot` interface plus `Mutation` and iterator
+      types (Get, Seek, Release, pure Apply returning a new Snapshot); `internal/btree` implements it; nothing
+      outside `internal/btree` touches a node
+- [ ] `internal/mvcc` on top: visibility at X, `mvcc.Snapshot` (Get(ctx), Scan(ctx), LSN,
+      GCHorizon, Release)
+- [ ] `internal/mvcc` publishes `{engine snapshot, lsn, gc_horizon}` as one immutable value
+      through its one `atomic.Pointer`, and owns `Apply(group)` (shared later by recovery
+      and the replica); `gc_horizon` stays 0 until M3
+- [ ] Stored values carry a tag byte: 0x01 live, 0x00 tombstone; `Put(K, "")` ≠ `Delete(K)`
+- [ ] B+tree insert, point lookup, range scan; node split
+- [ ] Copy-on-write path copying
+- [ ] Visibility rule: first version of K with `begin_lsn ≤ X`; tombstones
+- [ ] Each snapshot records its `gc_horizon` (0 until M3); reads above its LSN return a distinct "not yet" error (mapped to RPC codes in M4a)
+- [ ] The engine iterator behind Scan checks `ctx` every 64 raw entries (versions
+      included) and stops with `ctx.Err()`; Get takes `ctx` but need not check it; the reader registry waits for M6
+- [ ] All integers in keys big-endian
+- [ ] Reference model (map of versions) for tests
+
+Done when
+- Fuzzing the WAL frame decoder finds no panic
+- Get and RangeScan at any X match the reference model over thousands of seeds
+- Concurrent readers run under `go test -race` with a writer, with no locks on reads
+- Encoding tests prove `enc("a") < enc("ab") < enc("b")` and correct handling of `0x00`
+- Encoding tests prove no key of one store sorts inside another store's range
+- Get and RangeScan tests run only through the `mvcc.Snapshot` interface
+- Imports follow the dependency rules in ARCHITECTURE.md (`go list -f '{{.Imports}}'` check in CI)
+
+Concepts to study first
+- B+tree vs B-tree; node fan-out; split and merge
+- Path copying and persistent data structures
+- MVCC visibility; snapshot isolation
+
+Review questions
+1. Why do length-prefixed keys break range scans?
+2. Why can a reader walk an old root without any lock?
+3. Why is `end_lsn` not stored?
+4. Why does the space tag come after the store prefix, not before it?
+
+---
+
+## M3 — Sequencer, transactions, GC, checkpoints
+
+**Goal:** the single-writer core: group commit, compare-and-set batches,
+bounded GC and crash-safe checkpoints.
+
+**In plain words:** you build the part that decides. One goroutine takes all
+writes, rejects the ones that conflict, saves the rest with one disk sync per
+group, and cleans up old versions a little at a time so writes never stall.
+Checkpoints let a restart skip most of the log.
+*Demo:* two users edit the same record; the first save wins and the second gets
+`ABORTED` and retries.
+
+Deliverables
+- [ ] Sequencer goroutine with three group kinds: client writes, maintenance task step, checkpoint mark
+- [ ] Batch rules: conditions checked against the state before the batch;
+      duplicate keys → `INVALID_ARGUMENT`; all-or-nothing
+- [ ] Validation against committed state ∪ writes earlier in the same group
+- [ ] `applied_lsn` published only after a whole group is applied
+- [ ] Maintenance tasks (`Task.Step(budget)`): GC and drop sweeps, each with its own
+      cursor, ≤ N keys or ~200 µs
+- [ ] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
+- [ ] Copy-on-write delete; no merge (underfull nodes allowed and documented)
+- [ ] Time index rebuilt from each frame's `commit_unix_ms`, for retention
+- [ ] Add the `SetHorizon` WAL op (type 3, reserved since M1): encode, decode, validate
+      (zero ids, alone in its batch); `mvcc.Apply` publishes its horizon and errors on one
+      that goes backwards or exceeds its batch's LSN
+- [ ] Reads below a snapshot's `gc_horizon` return `OUT_OF_RANGE`
+- [ ] MemFS failed-fsync model: after a failed Sync the written bytes stay readable but are
+      no longer dirty (a later Sync persists nothing; a rewrite makes them dirty again;
+      rewriting a synced byte with the same value leaves it synced); after a crash they
+      survive as any subset of their pages, like unsynced bytes (the drive may have
+      written some before the error)
+- [ ] Recovery rewrites (header included) and Syncs the last segment before the first
+      append (fsyncgate, known issue 22); test: after a failed Sync and a restart without
+      a crash, later acknowledged frames survive a crash; removing the rewrite fails it
+      (the failed frame spans a full 4 KiB page of its own, and the test crash drops it)
+- [ ] `sim.Clock` and deterministic scheduling (evaluate the standard library's
+      `testing/synctest`) for group timers and task budgets; full-disk fault; MemFS rename
+      survives a crash only after a directory Sync
+- [ ] `internal/node`: startup recovery, checkpoint writer, WAL retention (known issue 31)
+- [ ] Checkpoints with CRC footer; keep two; recovery = checkpoint + WAL replay
+- [ ] WAL rotation at 64 MiB (sync segment, create, sync file, sync directory; never
+      recycled); recovery across segments (a bad frame in an earlier segment is
+      `ErrCorrupt`); a crash or failed Sync during rotation is recovered
+- [ ] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor)
+- [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6–8, 15–17, 22, 27 and 31 in ARCHITECTURE.md before coding
+- [ ] Catalog in the system database (db_id 0): CreateStore, DropStore, ListStores in
+      the one user database (db_id 1); store ids never reused; a sweep task deletes a
+      dropped store's prefix
+
+Done when
+- Oracle checks pass: no lost acknowledged write, batches all-or-nothing,
+  no double-commit on conflicting CAS, recovery from a corrupt newest checkpoint;
+  the M1 "outcome unknown" rule still holds with the sequencer and checkpoints
+- Commit p99 does not spike while GC runs
+- Oracle check 10: no read crosses stores; dropped data stays invisible
+- Oracle check 7: a read at X ≥ gc_horizon gives the same result while GC runs
+
+Concepts to study first
+- Group commit; optimistic concurrency control
+- Write skew and why per-key CAS only prevents it for checked keys
+- Checkpointing and log truncation
+
+Review questions
+1. Two batches in the same group check the same key. What stops both committing?
+2. How can a snapshot read see half of a batch, and how is that prevented?
+3. Why must GC run inside the sequencer?
+4. Why are store ids never reused, and what breaks if they are?
+
+---
+
+## M4a — API, Go SDK and asynchronous replica
+
+**Goal:** a network API and a read replica that streams the WAL.
+
+**In plain words:** you put Klebase on the network and give it a twin. Clients
+talk to it through the Go SDK. A second node copies the log as it
+is written and answers reads; if the first node dies, you restart the second
+as the new primary.
+*Demo:* write on the primary, read the same version on the replica with
+`AT_LEAST(token)`; kill the primary and promote the replica.
+
+Deliverables
+- [ ] Connect-RPC service: Put, Delete, Batch, Get, RangeScan, CreateStore, DropStore,
+      ListStores, WatchWAL, AckWAL, FetchCheckpoint, Status, Health; Status returns only counters,
+      LSNs, (lsn, time) samples and the role
+- [ ] 30 s deadline on client RPC reads → `DEADLINE_EXCEEDED`
+- [ ] Error codes as in the architecture (ABORTED, OUT_OF_RANGE, …)
+- [ ] Replica: stream frames, append to own WAL, `Apply()` (same code as recovery)
+- [ ] `sim.Net`: simulated replica link with dropped, delayed and reordered messages
+- [ ] `AT_LEAST(token)` reads on the replica
+- [ ] WAL retention cap; `OUT_OF_RANGE` (same history, too old) → replica re-seeds from a
+      checkpoint; a different history or a replica ahead of the primary → stop and keep
+      the data until an operator restarts it with `--reseed`
+- [ ] `internal/replica` reads frames through a `FrameSource` interface: Connect adapter in
+      `internal/server`, `sim.Net` in tests
+- [ ] Promote = restart the replica with `role = primary` (no promote RPC)
+- [ ] Promote starts a new segment with timeline + 1; the replica re-frames shipped
+      frames with its own `segment_id`
+- [ ] WatchWAL message limit = `max_frame_bytes` + 64 KiB; paged RangeScan
+- [ ] Connect interceptors for unary and streaming RPCs
+- [ ] Until M4b, client RPCs need no login, so the server refuses to listen on a
+      non-loopback address
+- [ ] Replica token (`replica_token_file`) for WatchWAL, AckWAL and FetchCheckpoint only, compared
+      as SHA-256 digests in constant time; secret files readable by group or others →
+      refuse to start
+- [ ] `proto/klebase/v1` and public generated code in `gen/klebase/v1` (ask before adding
+      `protoc-gen-go`, `protoc-gen-connect-go` or `buf`)
+- [ ] `pkg/client`: `Conn` (one per cluster) + `Session` (latest `AT_LEAST` token), the
+      data calls and store admin (CreateStore, DropStore, ListStores); never imports
+      `internal/` (checked in CI)
+- [ ] Request limits (key, value, batch, message size) and a connection limit
+- [ ] HTTP/1.1 and h2c on one port (TLS belongs to a proxy)
+- [ ] Config file (`klebase.conf`); flags override it
+- [ ] Graceful shutdown on SIGINT/SIGTERM
+- [ ] Go SDK transactions: Begin, Get/Scan at one read_lsn, buffered writes,
+      Commit as one Batch with `unmodified_since(read_lsn)` on every key read or written
+- [ ] SDK `Insert(k, v)` = `Put` + `must_not_exist(k)` (`ABORTED` if the key exists);
+      `Put` stays an upsert
+- [ ] Replica publishes `gc_horizon` only from applied `SetHorizon` ops
+- [ ] Resolve known design issues 9, 11–14, 19, 23, 24, 28 and 30 in ARCHITECTURE.md before coding
+
+Done when
+- The replica's history is always a prefix of the primary's, with dropped,
+  delayed and reordered link faults turned on
+- A replica down longer than WAL retention re-seeds and catches up
+- Oracle check 12 passes on the primary and the replica (check 11 waits for M4b)
+
+Concepts to study first
+- Log shipping; read-your-writes with causality tokens
+- Asynchronous vs synchronous replication trade-offs
+- Constant-time comparison; why secrets never go in flags
+- TLS termination at a proxy or sidecar: what it protects and what it leaves open
+- Optimistic concurrency control: backward validation
+
+Review questions
+1. What data can be lost on failover, and why?
+2. Why can a dead replica take down a primary, and how do you prevent it?
+3. Why do SDK transactions need no Begin RPC, and what anomaly is still possible?
+4. What does a TLS-terminating proxy protect, and what does it leave open?
+5. The primary comes back with an empty disk. Why must the replica not re-seed from it?
+
+---
+
+## M4b — Users, grants and sessions
+
+**Goal:** real users with passwords and per-store permissions, checked on every node.
+
+**In plain words:** people log in with a user and password, and Klebase checks on every
+call what that user may do. Users live inside the database, so the replica knows them too.
+*Demo:* a READ-only user is refused a Put with `PERMISSION_DENIED`; after `LogoutAll`, an
+old token gets `UNAUTHENTICATED` on the replica as well, once it has applied the change.
+
+Deliverables
+- [ ] Auth in `internal/auth`: users (never-reused `user_id`) and grants in db 0, PBKDF2
+      hashes, HMAC session tokens with `user_id`, `token_epoch` and expiry; admin
+      bootstrap from `admin_password_file` on a primary only; dummy hash for unknown users
+- [ ] RPCs: Login, LogoutAll, ChangePassword, WhoAmI, CreateUser, DropUser, ListUsers,
+      Grant, Revoke; every other client RPC needs a session token and a grant
+- [ ] Login limits on the node: per user and per caller, a cap on concurrent PBKDF2
+      checks → `RESOURCE_EXHAUSTED`
+- [ ] `hmac_key_file` (the same on every node); the replica refuses user authentication
+      past a configurable lag limit (off in `--demo`)
+- [ ] SDK: `conn.Login` returns a `Session` holding the token; `sess.Close()` forgets it;
+      `sess.LogoutAll`, `WhoAmI`, `ChangePassword` and user admin calls
+- [ ] Remove the loopback-only rule from M4a; warn at start when listening on a
+      non-loopback address
+- [ ] Resolve known design issues 10, 25, 26 and 29 in ARCHITECTURE.md before coding
+
+Done when
+- Oracle check 11 passes on the primary and the replica
+- Revoke, DropUser and LogoutAll take effect on a node's next call once that node has
+  applied the change
+
+Concepts to study first
+- Password hashing (why slow), HMAC, timing attacks
+- Stateless tokens vs session tables: what revocation costs
+
+Review questions
+1. How does the replica verify a session token it never issued, and what does
+   revoking that token cost?
+2. Why does Login time not reveal whether a user exists?
+3. Why does closing a session not revoke its token?
+
+---
+
+## M5 — Web IDE, metrics, README, demo
+
+**Goal:** something a newcomer understands in 30 seconds and an engineer
+can explore in 5 minutes.
+
+**In plain words:** you make it visible. A small web page shows a record
+editor with a conflict button, a time-travel slider, and both nodes side by
+side with kill, restart and promote buttons, plus a recording of the crash
+test.
+*Demo:* the 3-minute video.
+
+Deliverables
+- [ ] Web IDE with three panels: record editor with conflict demo, time-travel slider,
+      replication panel (telemetry numbers from Status)
+- [ ] Recording of the 10,000-seed crash-loop test for the demo
+- [ ] `Dockerfile` (static binary, non-root) and a two-node `docker compose` setup; see
+      [DEPLOYMENT.md](DEPLOYMENT.md)
+- [ ] BFF as a separate Go module (`bff/`, path `klebase-bff`, joined by `go.work`):
+      `bff.v1` (Auth, Records, Timeline, Cluster, Demo) built only on `pkg/client`;
+      `__Host-session` cookie (HttpOnly, Secure, SameSite=Strict), Origin check, login
+      rate limits; `--demo` runs both nodes on loopback and adds Kill / Restart / Promote
+      for superusers
+- [ ] XSS defences: strict CSP with Trusted Types; `web/` lint bans `dangerouslySetInnerHTML`;
+      tests prove the cookie is HttpOnly and the browser bundle has no `klebase.v1` client
+- [ ] `Makefile` and CI run vet and tests in both Go modules
+- [ ] `--demo` bootstrap: generates the nodes' secret files (mode 0600) in its data
+      directory, seeds a demo store and user, and prints that user's name and password,
+      so one command runs the demo
+- [ ] Resolve known design issue 21 in ARCHITECTURE.md before coding
+- [ ] OpenMetrics endpoint via `prometheus/client_golang` (approved dependency, server only)
+- [ ] README: pitch, architecture diagram, how to run, guarantees,
+      known limitations, "deliberately not built"
+- [ ] One benchmark with numbers and the machine it ran on
+- [ ] 3-minute demo video
+
+Done when
+- A stranger can clone, run one command, and see the demo working
+- Every claim in the README is backed by a test or a benchmark
+
+---
+
+## M5+ — Secondary indexes (after M5)
+
+- Resolve known design issues 2 (typed attribute encoding) and 3 (index lifecycle) first
+- CreateIndex / DropIndex with never-reused `idx_id` and `created_lsn` in the catalog
+- `unique = true` option: a Put whose indexed value already belongs to another live key
+  → `ABORTED` (checked by the sequencer against committed state ∪ group overlay)
+- Index maintenance on Put; backfill as a maintenance task; GC deletes matching entries
+- IndexScan with the attribute-group rule (each row once, constant memory)
+- Done when oracle checks 4 and 8 pass
+
+---
+
+## M6 — Stretch: on-disk copy-on-write B+tree
+
+- 4 KB slotted pages, two alternating meta pages
+- Pointer-free page cache with clock eviction
+- Reader registry fed by `Snapshot.Release()`; freed pages reused only after
+  older readers finish
+- Same engine interface; M2–M4b tests run unchanged
+
+## M7 — Stretch: Raft-based failover
+
+- Replace manual promote with consensus (etcd-io/raft; a new dependency, ask first)
+- Three nodes: a majority of two is both, so two nodes cannot survive a failure
+- Validation moves to apply time, in log order
+- Linearizable reads via ReadIndex
+
+---
+
+## M8 — Stretch: object-store archive and point-in-time recovery
+
+**Goal:** backups that outlive both nodes, and restoring the database as of any moment
+within the archive.
+
+**In plain words:** every finished log file and checkpoint is copied to object storage
+(S3 or a local folder). To go back in time, Klebase loads an old checkpoint and replays
+the archived log up to the moment you chose.
+*Demo:* delete a store by mistake, then restore the database as of one minute earlier.
+
+Deliverables
+- [ ] `ObjectStore` interface in `pkg/sim`: local directory, simulated (failed Puts, slow
+      listing); S3-compatible only after the SDK dependency is approved
+- [ ] Archive every finished, synced WAL segment and every checkpoint; retention deletes a
+      local segment only after its archive Put succeeded
+- [ ] Restore to time T: newest archived checkpoint before T, then archived segments up
+      to the last frame with `commit_unix_ms ≤ T`, into a new data directory
+- [ ] Bootstrap a new replica from the archive
+- [ ] Resolve known design issue 32 in ARCHITECTURE.md before coding
+
+Done when
+- A crash during any archive step never deletes a segment that is not archived
+- Restoring to T gives the same reads as a time-travel read at the LSN for T
+
+Review questions
+1. Why can't the live WAL go to object storage?
+2. What is your recovery point objective with this archive, and what sets it?
+
+---
+
+## M9 — Stretch: block device page store
+
+**Goal:** run the Stage 2 page store on a raw block device, without a filesystem in
+between.
+
+**In plain words:** instead of keeping its pages in one big file, Klebase writes them
+straight to a disk device and skips the operating system's cache.
+*Demo:* the same benchmark on a file and on a raw device, with the numbers side by side.
+
+Deliverables
+- [ ] `BlockDevice` interface (4 KiB aligned `ReadAt`/`WriteAt`, `Flush`, `Size`):
+      file-backed (default), raw device with `O_DIRECT` (not on macOS), simulated (torn pages,
+      failed flushes)
+- [ ] Aligned buffer pool; the WAL stays a file
+- [ ] The M6 tests run unchanged on every implementation
+
+Done when
+- The crash-loop test passes on the simulated block device
+- One benchmark compares file-backed and raw, on a named machine
+
+Review questions
+1. What does `O_DIRECT` remove, and what must the database then do itself?
+2. Why does the WAL stay a file?
+
+---
+
+## Progress log
+
+| Date | Milestone | Note |
+|---|---|---|
+| 2026-12-08 | M0 | Architecture reviewed and finalised |
+| 2026-12-23 | M0 | BFF and users-in-database redesign; review rounds continued to 2026-12-25 |
+| 2026-12-25 | M0 | Seven review rounds since the redesign, five in a row "ready to freeze"; design frozen until M1 passes |
