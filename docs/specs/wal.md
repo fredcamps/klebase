@@ -1,6 +1,6 @@
 # Spec: internal/wal, the write-ahead log (M1)
 
-Status: draft · Milestone: M1 · Source: docs/MILESTONES.md "M1" (frame format,
+Status: done (2026-12-27) · Milestone: M1 · Source: docs/MILESTONES.md "M1" (frame format,
 recovery, Append, segment file, "Done when"), docs/ARCHITECTURE.md Tier 4 (WAL)
 
 ## Goal

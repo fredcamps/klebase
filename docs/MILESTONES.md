@@ -9,8 +9,8 @@ with answers, are collected in [Q_and_A.md](Q_and_A.md).
 | Milestone | Theme | Target | Status |
 |---|---|---|---|
 | M0 | Design and repository skeleton | Week 0 | Done |
-| M1 | Write-ahead log and crash simulation | 2026-12-30 | In progress |
-| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 (demo) | Not started |
+| M1 | Write-ahead log and crash simulation | 2026-12-30 | Done (2026-12-27) |
+| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 (demo) | In progress |
 | M3 | Sequencer, transactions, GC, checkpoints | After demo | Not started |
 | M4a | API, Go SDK and asynchronous replica | After demo | Not started |
 | M4b | Users, grants and sessions | After M4a | Not started |
@@ -161,14 +161,15 @@ test checks that nothing that was confirmed went missing.
 back, and the half-written last one is cleanly cut off.
 
 Deliverables
-- [ ] `pkg/sim`: `FS`, `File` and `Rand` interfaces; `OSFS` and `crypto/rand` (real),
+- [x] `pkg/sim`: `FS`, `File` and `Rand` interfaces; `OSFS` and `crypto/rand` (real),
       `MemFS` and a seeded source (simulated), so a seed replays byte for byte
-- [ ] `internal/record`: Group, Batch and Op types, shared by wal, mvcc, sequencer and replica
-- [ ] `MemFS` crash model: synced bytes always survive; bytes written after the last
+- [x] `internal/record`: Group, Batch and Op types, shared by wal, mvcc, sequencer and replica
+- [x] `MemFS` crash model: synced bytes always survive; bytes written after the last
       Sync survive as any subset of their pages, in any order, each possibly garbled;
       a page shared with synced bytes loses or garbles only the bytes past the synced
       size; fsync can fail and a write can fail or be short (returns an error; the log
-      is poisoned); crash at any operation; bit flips; 4 KiB pages; a process restart
+      is poisoned); crash at any operation; bit flips (deferred to M2, 2026-12-27:
+      M1 tests flip bytes through the FS API); 4 KiB pages; a process restart
       (kill -9, injected only when no Sync has failed since the last simulated power loss)
       is modelled separately from a power loss: unsynced bytes stay readable after a restart but are still not durable;
       create and delete survive a crash only after a Sync of the directory
@@ -177,7 +178,7 @@ Deliverables
       file, or no entry (never a mix); after a crash a file's size is anywhere from its
       synced size to its written size, and unpersisted pages inside it read as zeros; an
       unsynced truncate may revert on a crash (the old bytes can reappear)
-- [ ] `internal/wal` frame format: one frame per group, `[len | crc32c(segment_id‖len‖body) | body]`,
+- [x] `internal/wal` frame format: one frame per group, `[len | crc32c(segment_id‖len‖body) | body]`,
       body = `fmt | first_lsn | commit_unix_ms | batch_count | batches…`;
       batch = `op_count u16 | ops…`;
       op = `type | db_id | store_id | key_len u16 | key | value_len u32 | value`
@@ -186,7 +187,7 @@ Deliverables
       the smallest body is one constant owned by `internal/record`, used by the `record`
       and `wal` tests;
       big-endian; `len ≤ max_frame_bytes` (8 MiB constant)
-- [ ] Recovery: an LSN gap is `ErrCorrupt`; truncate only a torn tail; always Sync the
+- [x] Recovery: an LSN gap is `ErrCorrupt`; truncate only a torn tail; always Sync the
       last segment before recovery returns, truncated or not (a killed process leaves
       unsynced bytes readable in the page cache, and the model adopts a recovered frame);
       a failed Sync there returns the I/O error and nothing is adopted; resync scan with
@@ -199,16 +200,16 @@ Deliverables
       directory is empty), a new one is created through the creation steps (first_lsn 1); refuse to start with `ErrCorrupt` on corruption elsewhere;
       order: truncate a torn tail, then apply the header-only rule (delete and create a
       new segment), then Sync before recovery returns
-- [ ] `Append(group)`: one frame, one write + one `File.Sync` per group
-- [ ] Failed write or sync poisons the log; callers get "outcome unknown", never
+- [x] `Append(group)`: one frame, one write + one `File.Sync` per group
+- [x] Failed write or sync poisons the log; callers get "outcome unknown", never
       "aborted"; oversized frames rejected before any allocation; M1 never retries a
       failed Sync (after a failed Sync, tests restart only through a simulated crash,
       known issue 22)
-- [ ] Every op carries a type tag (Put = 1, Delete = 2; 3 is reserved for SetHorizon in
+- [x] Every op carries a type tag (Put = 1, Delete = 2; 3 is reserved for SetHorizon in
       M3); an unknown type, 3 included, a zero batch/op count or `key_len = 0` is `ErrCorrupt`
-- [ ] Crash-loop seed count from the `KLEBASE_SEEDS` environment variable (200 when unset)
+- [x] Crash-loop seed count from the `KLEBASE_SEEDS` environment variable (200 when unset)
 - [x] golangci-lint in CI (approved 2026-12-26)
-- [ ] One segment file named `<timeline>-<first_lsn>.wal`, with a fixed 29-byte header
+- [x] One segment file named `<timeline>-<first_lsn>.wal`, with a fixed 29-byte header
       (magic, fmt, timeline, random segment_id, first_lsn, crc32c); segment_id is drawn
       again while crc32c(segment_id ‖ 0x00000000) = 0, so a zero-filled tail always fails
       its CRC; crash-safe creation

@@ -1,6 +1,6 @@
 # Spec: internal/record, the WAL frame body (M1)
 
-Status: draft · Milestone: M1 · Source: docs/MILESTONES.md "M1" (frame format, op
+Status: done (2026-12-27) · Milestone: M1 · Source: docs/MILESTONES.md "M1" (frame format, op
 types), docs/ARCHITECTURE.md Tier 4 (WAL)
 
 ## Goal

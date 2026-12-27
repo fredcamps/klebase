@@ -1,6 +1,6 @@
 # Spec: pkg/sim filesystem and randomness (M1)
 
-Status: draft · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
+Status: done (2026-12-27) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
 docs/ARCHITECTURE.md Tier 5
 
 ## Goal
