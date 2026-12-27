@@ -118,6 +118,60 @@ simulate exactly this list.
 *Example:* Klebase assumes synced bytes never change, but unsynced pages may
 be lost, garbled or saved in any order.
 
+**Power loss.** The machine stops at once: memory, the page cache and every
+unsynced write are gone, and only what reached the disk remains. MemFS's
+`PowerLoss` simulates it.
+*Example:* a frame written but not synced may be whole, half there or missing
+after the power comes back.
+
+**Process restart (`kill -9`).** The process dies but the machine keeps
+running, so the page cache survives: every written byte stays readable, yet
+nothing new became durable. A later power loss can still lose it.
+*Example:* after `kill -9` the WAL reads its last unsynced frame back intact;
+that is why recovery must Sync before it returns.
+
+**Synced size / written size (S / W).** S is the file size at the last
+successful Sync; W is the size reads see now. Bytes between them are
+readable but not durable.
+*Example:* write 5,000 bytes, Sync, write 3,000 more: S = 5,000, W = 8,000.
+
+**Durable image.** The file's bytes as of the last successful Sync, which is
+what the disk holds. It can differ from what reads see, for example after
+an unsynced Truncate.
+*Example:* after Sync of 8 KiB and Truncate to 4 KiB, reads see 4 KiB but the
+durable image still holds 8 KiB.
+
+**Low size / exact prefix (L / P).** L is the smallest size a file had since
+its last Sync (a Truncate lowers it); P = min(L, S) is the prefix no write
+has touched since then, so a power loss keeps it exactly. Without a
+Truncate, L = P = S.
+*Example:* Sync at 8 KiB, Truncate to 4 KiB, append 2 KiB: L = 4 KiB, so only
+the first 4 KiB are certain to survive.
+
+**Shared page.** The page that holds both the last synced bytes and the first
+unsynced ones, when S is not a multiple of 4 KiB. A power loss may change
+only its bytes past S.
+*Example:* with S = 5,000, page 1 (bytes 4,096 to 8,191) is shared; bytes
+4,096 to 4,999 must survive.
+
+**Sector.** The 512-byte unit a disk writes as a whole: after a power loss a
+sector holds its old or its new bytes, never half of each (the atomic sector
+write assumption). A 4 KiB page is 8 sectors, so a page can be torn at
+sector boundaries.
+*Example:* a small frame's first sector reached the disk and the next did
+not: a valid length followed by zeros.
+
+**Short write.** A write that stores only part of its buffer and returns an
+error with the number of bytes it wrote.
+*Example:* `Write` of 6 bytes returns `(3, err)`; the file grew by 3 bytes, and
+the caller must treat the log as poisoned.
+
+**Unlink semantics.** Removing a file deletes only its name; a process that
+still has the file open keeps reading and writing it until it closes it.
+MemFS and OSFS both behave this way.
+*Example:* after `Remove("wal")` an open handle to the old segment still works,
+but `Open("wal")` fails.
+
 **Buffer manager.** The part of a disk-based database that keeps hot pages in
 memory and decides which to evict. Klebase has none in Stage 1, because the
 tree lives in memory; Stage 2 (M6) adds a page cache with clock eviction.
@@ -559,6 +613,44 @@ torn writes, failed syncs, bit flips, dropped messages.
 
 **MemFS.** Klebase's in-memory fake filesystem that follows the crash model
 (page by page) and can be crashed at any operation.
+
+**OSFS.** The real implementation of `pkg/sim`'s `FS` interface: plain files in
+one data directory through Go's `os` package. Its Sync is `F_FULLFSYNC` on
+macOS and `fsync` on Linux, and it creates files with mode `0600`. It cannot
+be crashed on purpose, so tests check its crash behaviour on MemFS and only
+smoke-test OSFS.
+*Example:* the server runs the WAL on `OSFS` rooted at `/data`; the crash
+loop runs the same WAL code on `MemFS`.
+
+**Crash generation / stale handle.** MemFS counts crashes; each open file
+remembers the count it was opened at. After a crash the counts differ, so
+every call on the old handle fails with `ErrCrashed`: it belongs to the dead
+process.
+*Example:* a test that keeps writing through a handle from before the crash
+gets an error instead of silently passing.
+
+**Fault hook (`FaultHook`).** A function MemFS asks before every Write and
+Sync; returning an error fails the operation (a failed Sync, or a short write
+of `keep` bytes). `ErrInjected` marks such a fault, and `FailNth` builds a
+hook that fails only the nth call.
+*Example:* `fs.SetFaults(sim.FailNth(sim.OpSync, 1))` makes the next Sync fail.
+
+**Seeded source / draw order.** A simulation takes every random choice from one
+seeded stream, in a fixed order, so a seed replays exactly. The order is part
+of the format: drawing in a different order gives the same seed a different
+run.
+*Example:* MemFS draws the new size first, then one outcome per page; swapping
+them would make every saved failing seed stop reproducing.
+
+**Map iteration order.** Go randomizes the order of `range` over a map on every
+run, so drawing randomness while ranging over a map breaks replay. Sort the
+keys first.
+*Example:* `for _, name := range slices.Sorted(maps.Keys(m.files))`.
+
+**Mutation test.** Breaking the code on purpose to prove a test can fail, then
+restoring it. Not the same as a tree mutation (see Mutation).
+*Example:* removing the crash-generation check must make the stale-handle test
+fail; if it still passes, the test checks nothing.
 
 **Crash-loop test.** Run, crash at a random point, recover and check, then
 repeat with the next seed, 10,000 times.
