@@ -3,9 +3,15 @@ package sim
 import (
 	"io"
 	"io/fs"
+	"maps"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 )
+
+// pageSize is the unit in which unsynced bytes survive or are lost (spec R2).
+const pageSize = 4096
 
 // MemFS is an in-memory FS that simulates power loss. Every method is safe for
 // concurrent use. Crash methods live on MemFS, not on FS, so code that holds an FS
@@ -13,7 +19,8 @@ import (
 type MemFS struct {
 	mu    sync.Mutex
 	files map[string]*memFile
-	gen   uint64 // crash generation; a handle from an older generation is dead
+	gen   uint64     // crash generation; a handle from an older generation is dead
+	rng   *rand.Rand // every crash choice; seeded, so a run replays (spec R14)
 }
 
 // memFile is the state of one file, which outlives handles and crashes.
@@ -37,12 +44,13 @@ var (
 	_ File = (*memHandle)(nil)
 )
 
-// NewMemFS returns an empty MemFS. The seed will drive every crash choice, so the
-// same seed and operations give the same bytes (spec R14); the page model that
-// uses it comes with spec test 2.
+// NewMemFS returns an empty MemFS. The seed drives every crash choice, so the same
+// seed and operations give the same bytes after every crash (spec R14).
 func NewMemFS(seed uint64) *MemFS {
-	_ = seed
-	return &MemFS{files: make(map[string]*memFile)}
+	return &MemFS{
+		files: make(map[string]*memFile),
+		rng:   rand.New(newChaCha8(seed)),
+	}
 }
 
 // Create creates a new, empty file. It fails with fs.ErrExist if name exists and
@@ -76,15 +84,43 @@ func (m *MemFS) Open(name string) (File, error) {
 }
 
 // PowerLoss simulates the machine losing power: every open handle dies, and each
-// file keeps only its synced bytes. Keeping exactly S bytes is one outcome R1-R4
-// allow; the page model with surviving and garbled pages comes with spec test 2.
+// file loses its unsynced bytes page by page (spec R1-R4). Files are visited in
+// name order, never map order, so a seed always draws the same choices.
 func (m *MemFS) PowerLoss() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gen++
-	for _, f := range m.files {
-		f.data = f.data[:f.synced]
+	for _, name := range slices.Sorted(maps.Keys(m.files)) {
+		m.files[name].loseUnsynced(m.rng)
 	}
+}
+
+// loseUnsynced applies a power loss to one file. Bytes [0, S) stay exactly (R1).
+// The new size is drawn in [S, W] (R4); then each page touching [S, size) survives,
+// vanishes (reads as zeros) or is garbled with random bytes (R2). On the page shared
+// with synced bytes only the bytes from S on are touched (R3). Draw order: size,
+// then one outcome per page in file order, then the garbled page's bytes.
+func (f *memFile) loseUnsynced(rng *rand.Rand) {
+	s, w := f.synced, len(f.data)
+	if s == w {
+		return // nothing unsynced
+	}
+	size := s + rng.IntN(w-s+1)
+	out := make([]byte, size) // a new buffer, so a vanished page is truly zero
+	copy(out, f.data[:s])
+	for start := s - s%pageSize; start < size; start += pageSize {
+		lo, hi := max(start, s), min(start+pageSize, size)
+		switch rng.IntN(3) {
+		case 0: // survived
+			copy(out[lo:hi], f.data[lo:hi])
+		case 1: // vanished: out is already zero
+		case 2: // garbled
+			for i := lo; i < hi; i++ {
+				out[i] = byte(rng.Uint32())
+			}
+		}
+	}
+	f.data = out
 }
 
 // handle returns a new handle at the current generation. The caller holds m.mu.

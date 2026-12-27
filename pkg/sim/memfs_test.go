@@ -154,3 +154,73 @@ func TestMemFSPowerLossKillsStaleHandles(t *testing.T) {
 		})
 	}
 }
+
+// Spec test 2 (R2): one synced page, then 8 unsynced pages. After a power loss each
+// unsynced page is survived, vanished or garbled; across all seeds and pages each
+// outcome is seen at least once, so MemFS cannot be "too kind" (Q12).
+func TestMemFSPowerLossUnsyncedPageOutcomes(t *testing.T) {
+	const page = 4096
+	const synced, unsynced = page, 8
+	data := pattern(synced + unsynced*page)
+	n := seedCount(t)
+	seen := map[string]int{}
+
+	for seed := range uint64(n) {
+		fs := sim.NewMemFS(seed)
+		f, err := fs.Create("wal")
+		if err != nil {
+			t.Fatalf("seed %d: create: %v", seed, err)
+		}
+		writeAll(t, f, data[:synced])
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		writeAll(t, f, data[synced:])
+
+		fs.PowerLoss()
+
+		g, err := fs.Open("wal")
+		if err != nil {
+			t.Fatalf("seed %d: open after power loss: %v", seed, err)
+		}
+		size, err := g.Size()
+		if err != nil {
+			t.Fatalf("seed %d: size: %v", seed, err)
+		}
+		got := make([]byte, size)
+		if _, err := g.ReadAt(got, 0); err != nil {
+			t.Fatalf("seed %d: read: %v", seed, err)
+		}
+		if !bytes.Equal(got[:synced], data[:synced]) {
+			t.Fatalf("seed %d: synced page changed", seed)
+		}
+		for p := 1; p <= unsynced; p++ {
+			seen[classify(got, data, p*page, (p+1)*page)]++
+		}
+	}
+
+	for _, outcome := range []string{"survived", "vanished", "garbled"} {
+		if seen[outcome] == 0 {
+			t.Errorf("outcome %q never seen in %d pages over %d seeds (seen: %v)",
+				outcome, n*unsynced, n, seen)
+		}
+	}
+}
+
+// classify reports what a power loss did to one unsynced page, [start, end) of the
+// file: got is the file after the crash, want what was written.
+func classify(got, want []byte, start, end int) string {
+	end = min(end, len(got))
+	if start >= end {
+		return "vanished" // the page is past the end of the file
+	}
+	in := got[start:end]
+	switch {
+	case bytes.Equal(in, want[start:end]):
+		return "survived"
+	case bytes.Count(in, []byte{0}) == len(in):
+		return "vanished" // inside the file but read as zeros (R4)
+	default:
+		return "garbled"
+	}
+}
