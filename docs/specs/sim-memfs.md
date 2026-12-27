@@ -56,12 +56,28 @@ File
 - Write (append at the current end), ReadAt, Truncate (shrink only), Size, Sync,
   Close.
 - Sync on OSFS: `F_FULLFSYNC` on macOS, `fsync` on Linux; never `fdatasync`.
+  `(*os.File).Sync` already does this (Go falls back to `fsync` only where
+  `F_FULLFSYNC` is unsupported, such as SMB mounts), so OSFS needs no syscalls of
+  its own.
 
 Rand
 - Fills a byte slice. The real source wraps `crypto/rand`; the seeded source is
   deterministic per seed. A u64 drawn from Rand is read big-endian.
 
 Every method returns an error; no implementation panics on I/O failure.
+
+## OSFS
+
+- `NewOSFS(dir)` roots an OSFS at an existing directory; a missing path fails with
+  `fs.ErrNotExist`, a path that is not a directory with `fs.ErrInvalid`.
+- Files are opened read-write in append mode, so Write appends at the current end,
+  also after a Truncate. Create uses `O_EXCL` and mode `0600`: WAL data is readable
+  by its owner only.
+- Errors follow the same contract as MemFS (`fs.ErrExist`, `fs.ErrNotExist`,
+  `fs.ErrInvalid`, `fs.ErrClosed`, `io.EOF`); OSFS checks names, negative offsets
+  and Truncate sizes itself, because `os` does not report them as `fs.ErrInvalid`.
+- OSFS cannot crash a disk, so only a smoke test runs against it in M1; the full
+  shared behaviour suite for both implementations is deferred (K4).
 
 ## MemFS model
 
@@ -154,6 +170,11 @@ Faults (D2: a callback)
     zero sectors (R2).
 13. Stale handle: a write or read on a File opened before a crash returns an error
     (R17).
+14. OSFS smoke test, in a temporary directory: create, write, Sync, SyncDir, truncate,
+    append after the truncate, reopen and read back, remove; a created file has mode
+    0600; the error contract of test 11 for names, missing and existing files, a
+    closed file, a negative offset, Truncate to a negative or larger size; NewOSFS of
+    a missing path or a file fails.
 
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 
