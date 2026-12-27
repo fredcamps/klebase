@@ -52,6 +52,10 @@ FS
 - `SyncDir()`: makes earlier create and remove durable (one flat directory, D3).
   OSFS opens its root directory and calls Sync on it. Syncing a file's data does
   not make its name durable.
+- `List()`: the names of the directory's regular files, sorted, as the directory is
+  now: creates and removes show at once, durable or not, and after a crash it shows
+  what the crash left. OSFS skips subdirectories and other non-regular entries. The
+  slice is the caller's to change.
 
 File
 - Write (append at the current end), ReadAt, Truncate (shrink only), Size, Sync,
@@ -175,7 +179,11 @@ Faults (D2: a callback)
     append after the truncate, reopen and read back, remove; a created file has mode
     0600; the error contract of test 11 for names, missing and existing files, a
     closed file, a negative offset, Truncate to a negative or larger size; NewOSFS of
-    a missing path or a file fails.
+    a missing path or a file fails; List returns the created names sorted, skips a
+    subdirectory, and drops a removed name.
+15. List: MemFS lists its names sorted; a create or remove shows before SyncDir;
+    after a power loss a name is listed exactly when Open finds it; changing the
+    returned slice does not change the next List.
 
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 

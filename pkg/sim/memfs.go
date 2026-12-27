@@ -107,6 +107,14 @@ func (m *MemFS) Remove(name string) error {
 	return nil
 }
 
+// List returns the names in the MemFS, sorted, as they are now, durable or not;
+// after a crash, the names the crash left (spec test 15).
+func (m *MemFS) List() ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Sorted(maps.Keys(m.files)), nil
+}
+
 // SyncDir makes every earlier Create and Remove durable: the names as they are now
 // survive a power loss (spec R6).
 func (m *MemFS) SyncDir() error {

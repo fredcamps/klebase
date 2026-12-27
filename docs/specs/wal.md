@@ -24,7 +24,8 @@ and LSN assignment (`internal/sequencer`, M2); preallocation (never).
 
 Needs from `pkg/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
 first, in the step that uses it):
-- `FS.List() ([]string, error)`: the names in the directory, sorted (step 4)
+- `FS.List() ([]string, error)`: the names in the directory, sorted (step 3: `Open`
+  needs it to find the segment)
 - MemFS bit flips, R13 in that spec, not built yet (step 4)
 
 ## Terms
@@ -207,4 +208,5 @@ Verification (mutation checks, run by hand, not committed)
 - W4 (decided 2026-12-27): M1 recovery reads the whole segment at once.
 - W5 (decided 2026-12-27): `ErrPoisoned` wraps the first I/O error.
 - W6 (decided 2026-12-27): the WAL needs `FS.List` and MemFS bit flips from
-  `pkg/sim`; each is added there, spec and test first, in step 4.
+  `pkg/sim`; each is added there, spec and test first: `List` in step 3, bit flips
+  in step 4.

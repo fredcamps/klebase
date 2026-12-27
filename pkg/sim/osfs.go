@@ -92,6 +92,23 @@ func (o *OSFS) SyncDir() error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
+// List returns the names of the regular files in the root directory, sorted;
+// subdirectories and other entries are skipped. A missing root is an error, never
+// an empty list, so a lost directory never looks like an empty log.
+func (o *OSFS) List() ([]string, error) {
+	entries, err := os.ReadDir(o.dir) // sorted by name
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
 // Write appends p at the end of the file.
 func (f *osFile) Write(p []byte) (int, error) {
 	return f.f.Write(p)

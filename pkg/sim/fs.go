@@ -40,6 +40,11 @@ type FS interface {
 	// does not make its name durable: a new file can vanish, and a removed one come
 	// back, in a power loss until SyncDir.
 	SyncDir() error
+
+	// List returns the names of the directory's regular files, sorted, as the
+	// directory is now: creates and removes show at once, durable or not. The slice
+	// is the caller's to change.
+	List() ([]string, error)
 }
 
 // ErrCrashed is returned by every method of a File that was open when its FS lost
