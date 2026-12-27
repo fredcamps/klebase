@@ -2,6 +2,7 @@ package sim_test
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strconv"
 	"testing"
@@ -97,4 +98,59 @@ func firstDiff(a, b []byte) int {
 		}
 	}
 	return min(len(a), len(b))
+}
+
+// Spec test 13 (R17): every method of a File opened before a power loss fails with
+// ErrCrashed, the failed call changes nothing, and a handle opened after it works.
+func TestMemFSPowerLossKillsStaleHandles(t *testing.T) {
+	ops := []struct {
+		name string
+		call func(f sim.File) error
+	}{
+		{"Write", func(f sim.File) error { _, err := f.Write([]byte("x")); return err }},
+		{"ReadAt", func(f sim.File) error { _, err := f.ReadAt(make([]byte, 1), 0); return err }},
+		{"Sync", func(f sim.File) error { return f.Sync() }},
+		{"Size", func(f sim.File) error { _, err := f.Size(); return err }},
+		{"Close", func(f sim.File) error { return f.Close() }},
+	}
+	want := []byte("abc")
+
+	for _, op := range ops {
+		t.Run(op.name, func(t *testing.T) {
+			fs := sim.NewMemFS(1)
+			stale, err := fs.Create("wal")
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			writeAll(t, stale, want)
+			if err := stale.Sync(); err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+
+			fs.PowerLoss()
+
+			if err := op.call(stale); !errors.Is(err, sim.ErrCrashed) {
+				t.Fatalf("%s on stale handle: err = %v, want ErrCrashed", op.name, err)
+			}
+
+			fresh, err := fs.Open("wal")
+			if err != nil {
+				t.Fatalf("open after power loss: %v", err)
+			}
+			size, err := fresh.Size()
+			if err != nil {
+				t.Fatalf("size: %v", err)
+			}
+			if size != int64(len(want)) {
+				t.Fatalf("size %d after stale %s, want %d", size, op.name, len(want))
+			}
+			got := make([]byte, len(want))
+			if _, err := fresh.ReadAt(got, 0); err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("content %q after stale %s, want %q", got, op.name, want)
+			}
+		})
+	}
 }
