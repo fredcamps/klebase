@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 // seedCount returns how many seeds a randomized test runs: KLEBASE_SEEDS, or 200.

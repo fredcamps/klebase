@@ -9,7 +9,7 @@ import (
 	"strconv"
 
 	"github.com/fredcamps/klebase/internal/record"
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 const (

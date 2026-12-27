@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 // newOSFS returns an OSFS rooted at a fresh temporary directory, and that directory.

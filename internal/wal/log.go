@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/fredcamps/klebase/internal/record"
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 // ErrPoisoned is returned by every Append after a write or Sync failed. It wraps

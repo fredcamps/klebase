@@ -38,7 +38,7 @@ One line per feature. Details and done criteria are in the milestone sections be
 | Feature | Milestone |
 |---|---|
 | Checksummed WAL (one segment) with crash recovery (decoder fuzzing in M2) | M1 |
-| Simulated filesystem: crashes, torn writes, failed fsyncs, bit flips (`pkg/sim`) | M1 |
+| Simulated filesystem: crashes, torn writes, failed fsyncs, bit flips (`internal/sim`) | M1 |
 | Copy-on-write B+tree; order-preserving keys with `db_id ‖ store_id` prefixes | M2 |
 | MVCC snapshot reads and time-travel reads | M2 |
 | Context-cancellable reads (30 s RPC deadline in M4a) | M2 |
@@ -161,8 +161,8 @@ test checks that nothing that was confirmed went missing.
 back, and the half-written last one is cleanly cut off.
 
 Deliverables
-- [x] `pkg/sim`: `FS`, `File` and `Rand` interfaces; `OSFS` and `crypto/rand` (real),
-      `MemFS` and a seeded source (simulated), so a seed replays byte for byte
+- [x] `internal/sim` (`FS`, `File`, `OSFS`, `MemFS`) and `pkg/simrand` (`Rand`, `crypto/rand`
+      and a seeded source; public for the BFF), so a seed replays byte for byte
 - [x] `internal/record`: Group, Batch and Op types, shared by wal, mvcc, sequencer and replica
 - [x] `MemFS` crash model: synced bytes always survive; bytes written after the last
       Sync survive as any subset of their pages, in any order, each possibly garbled;
@@ -604,7 +604,7 @@ the archived log up to the moment you chose.
 *Demo:* delete a store by mistake, then restore the database as of one minute earlier.
 
 Deliverables
-- [ ] `ObjectStore` interface in `pkg/sim`: local directory, simulated (failed Puts, slow
+- [ ] `ObjectStore` interface in `internal/sim`: local directory, simulated (failed Puts, slow
       listing); S3-compatible only after the SDK dependency is approved
 - [ ] Archive every finished, synced WAL segment and every checkpoint; retention deletes a
       local segment only after its archive Put succeeded

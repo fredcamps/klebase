@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/fredcamps/klebase/internal/record"
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 const firstSegment = "00000001-0000000000000001.wal"

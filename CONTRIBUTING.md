@@ -11,7 +11,7 @@ design and [docs/MILESTONES.md](docs/MILESTONES.md) for what is being built now.
 - Changes must fit the design in `docs/ARCHITECTURE.md`. To propose something
   outside it, open an issue first and explain the trade-off.
 - Items listed under "Deliberately not built" are out of scope on purpose.
-- The storage engine (`internal/` except `internal/server`, and `pkg/sim`)
+- The storage engine (`internal/` except `internal/server`, and `pkg/simrand`)
   uses only the Go standard library. Do not add dependencies there; anywhere else, ask in an issue first.
 
 ## Setup
@@ -51,8 +51,8 @@ CI must be green before a pull request is merged.
 - Handle every error explicitly. Never discard one with `_`, including errors
   from `Close()` and `Sync()`.
 - Engine packages (everything below `internal/server`) never call `os`,
-  `time.Now`, `math/rand`, `crypto/rand` or `net` directly; only `pkg/sim`'s
-  real implementation does. Go through `sim.Runtime` so simulation tests stay deterministic.
+  `time.Now`, `math/rand`, `crypto/rand` or `net` directly; only `internal/sim`'s
+  and `pkg/simrand`'s real implementations do. Go through `sim.Runtime` so simulation tests stay deterministic.
 - A change to durability or concurrency needs a simulation test that injects
   the relevant faults (crash, torn write, failed fsync, bit flip, link faults)
   and checks the result against the oracle.

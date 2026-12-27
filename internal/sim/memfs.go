@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/fredcamps/klebase/pkg/simrand"
 )
 
 // pageSize is the unit in which unsynced bytes survive or are lost, and sectorSize
@@ -58,7 +60,7 @@ func NewMemFS(seed uint64) *MemFS {
 	return &MemFS{
 		files:      make(map[string]*memFile),
 		durableDir: make(map[string]*memFile),
-		rng:        rand.New(newChaCha8(seed)),
+		rng:        rand.New(simrand.NewChaCha8(seed)),
 	}
 }
 

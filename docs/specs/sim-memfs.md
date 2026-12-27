@@ -1,11 +1,12 @@
-# Spec: pkg/sim filesystem and randomness (M1)
+# Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
 Status: done (2026-12-27) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
 docs/ARCHITECTURE.md Tier 5
 
 ## Goal
 
-Every disk and randomness access in Klebase goes through `pkg/sim`, so the WAL can be
+Every disk access in Klebase goes through `internal/sim`, and randomness through `pkg/simrand`
+(moved 2026-12-27: only Rand stays public, for the BFF), so the WAL can be
 tested against a simulated disk that loses power or kills the process at any
 operation, and every run replays byte for byte from one seed.
 

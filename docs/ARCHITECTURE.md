@@ -36,7 +36,7 @@ recovering". If the primary dies, you **promote** the replica by restarting
 it as primary.
 
 Everything that touches the disk, the clock or the network goes through
-`pkg/sim`. Tests swap in a fake that can crash at any point, so 10,000
+`internal/sim`. Tests swap in a fake that can crash at any point, so 10,000
 random crash scenarios can run, and be replayed exactly, in CI (a few hundred
 on every push, all 10,000 nightly).
 
@@ -103,7 +103,8 @@ Replica ──────WatchWAL, AckWAL, FetchCheckpoint + replica token─�
 
 - The browser knows only `bff.v1`; it has no code for the database API at all.
 - The BFF (`bff/`, Go module `klebase-bff`) reaches the database only through
-  `pkg/client`. The compiler refuses any import of
+  `pkg/client` (it may also use `pkg/simrand`'s Rand, which is not the database).
+  The compiler refuses any import of
   `github.com/fredcamps/klebase/internal/...`.
 - `pkg/client` speaks the public `klebase.v1` API and never imports
   `internal/`.
@@ -297,11 +298,12 @@ terms `catalog` sits below the sequencer.
                          clock eviction in Stage 2 (M6)
    recovery manager      redo-only: wal (checksums, torn tail) · checkpoint · mvcc.Apply ·
                          node (startup order)
-   files                 WAL segments and checkpoints, through pkg/sim's FS; later an
+   files                 WAL segments and checkpoints, through internal/sim's FS; later an
                          object-store archive (M8) and a raw block device (M9)
         │
         ▼
-   pkg/sim: the disk, clock, randomness and network, real or simulated  (blueprint tier 5)
+   internal/sim: the disk, clock and network, real or simulated; pkg/simrand: randomness (public,
+   so the BFF can share it)  (blueprint tier 5)
 ```
 
 | Layer | Component | Klebase | When |
@@ -319,7 +321,7 @@ terms `catalog` sits below the sequencer.
 | Storage | Access methods | `internal/keys`, `internal/engine`, `internal/btree`, `internal/mvcc` | M2 |
 | Storage | Buffer manager | **None in Stage 1**; page cache in Stage 2 | M6 |
 | Storage | Recovery manager | `internal/wal`, `internal/checkpoint`, `mvcc.Apply`, `internal/node` | M1–M3 |
-| Below all layers | Simulation substrate | `pkg/sim` | M1 |
+| Below all layers | Simulation substrate | `internal/sim` | M1 |
 
 The three "none" rows are deliberate: a key-value API needs no optimizer, a
 single writer with optimistic validation needs no locks, and an in-memory tree
@@ -330,7 +332,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
 
 | Idea | Package | Milestone |
 |---|---|---|
-| Fake disk with crashes | `pkg/sim` | M1 |
+| Fake disk with crashes | `internal/sim` | M1 |
 | Log frames and recovery | `internal/record`, `internal/wal` | M1 |
 | Sorted keys and the tree | `internal/keys`, `internal/engine`, `internal/btree` | M2 |
 | Versions, snapshots, time travel | `internal/mvcc` | M2 |
@@ -375,7 +377,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
       kill / restart / promote buttons call the BFF's Demo service (--demo only).
    Telemetry numbers come from Status; the crash-loop simulation is shown as a recording of
    the 10,000-seed test, not run from the UI; stores are managed with grpcurl or the SDK.
-  BFF (bff/, Go module klebase-bff; imports only pkg/client, gen/klebase/v1 and its own code)
+  BFF (bff/, Go module klebase-bff; imports only pkg/client, pkg/simrand's Rand, gen/klebase/v1 and its own code)
    • serves the built UI and its own UI-shaped API bff.v1 (Auth, Records, Timeline, Cluster,
      Demo) from one origin; the browser is generated from bff.v1 only
    • Auth.Login → pkg/client Login → the Klebase session token stays in the BFF session;
@@ -727,7 +729,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
      - costs: aligned buffers, platform-specific code, Klebase orders its own flushes;
        the WAL stays a file
 ====================================================================================================
-[ TIER 5: BELOW ALL LAYERS: DETERMINISTIC SIMULATION (pkg/sim) & OBSERVABILITY ]
+[ TIER 5: BELOW ALL LAYERS: DETERMINISTIC SIMULATION (internal/sim) & OBSERVABILITY ]
   sim.Runtime interface: FS · Clock · Rand · Net (the replica link); real and simulated
   implementations; a single scheduler, so every run replays exactly by seed.
 
@@ -778,7 +780,7 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 
 | Week | Deliverable | Done when |
 |---|---|---|
-| 1 | WAL framing and recovery (one segment; rotation in week 3), op type tags, plus a `pkg/sim` filesystem with torn writes and failed fsyncs (decoder fuzzing: week 2) | A crash-loop test over 10,000 seeds loses no acknowledged frame |
+| 1 | WAL framing and recovery (one segment; rotation in week 3), op type tags, plus a `internal/sim` filesystem with torn writes and failed fsyncs (decoder fuzzing: week 2) | A crash-loop test over 10,000 seeds loses no acknowledged frame |
 | 2 | Copy-on-write B+tree, key encoding with `db_id ‖ store_id` prefixes, visibility rules, snapshot reads, context cancellation; WAL decoder fuzzing | Oracle check 3 passes against the reference model; a Scan with a cancelled context stops with `ctx.Err()`; fuzzing finds no panic |
 | 3 | Sequencer with group commit and OCC, Batch rules, maintenance tasks (GC, drop sweeps), checkpoints, WAL rotation, stores | Oracle checks 1, 2, 5, 7, 9 and 10 pass |
 | 4 | M4a + M4b: Connect-RPC API, users, grants and session tokens, SDK Conn and Session, limits, config file, graceful shutdown, SDK transactions, `WatchWAL`, the replica, re-seeding, AT_LEAST reads | Oracle checks 6, 11 and 12 pass with the link faults turned on |
@@ -821,22 +823,23 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 
 | Package | Holds | May import |
 |---|---|---|
-| `pkg/sim` | FS, Clock, Rand, Net; real and simulated | standard library only |
+| `internal/sim` | FS, Clock, Net, real and simulated; re-exports `pkg/simrand`'s Rand | `pkg/simrand` |
+| `pkg/simrand` | Rand: the OS source and a seeded one (public, so the BFF can use it) | standard library only |
 | `internal/record` | Group, Batch and Op types and their encoding | standard library only |
-| `internal/wal` | Segments, frames, recovery | `record`, `pkg/sim` |
+| `internal/wal` | Segments, frames, recovery | `record`, `internal/sim` |
 | `internal/keys` | `enc()`, prefixes, space tag | standard library only |
 | `internal/engine` | `engine.Snapshot` interface: ordered bytes, pure Apply | standard library only |
 | `internal/btree` | Copy-on-write B+tree over raw ordered bytes; no LSNs | `engine` |
 | `internal/mvcc` | Published snapshot, Apply(group), visibility, GC rule, index maintenance, checkpoint walk | `record`, `keys`, `engine` |
-| `internal/checkpoint` | Checkpoint files | `mvcc`, `pkg/sim` |
+| `internal/checkpoint` | Checkpoint files | `mvcc`, `internal/sim` |
 | `internal/catalog` | Stores and index definitions (db 0) | `keys`, `mvcc` |
-| `internal/auth` | Users, password hashes, grants, session tokens (db 0) | `keys`, `mvcc`, `pkg/sim` (clock for expiry, randomness for salts) |
-| `internal/sequencer` | Groups, validation, maintenance tasks | `record`, `wal`, `mvcc`, `catalog`, `pkg/sim` |
-| `internal/replica` | Apply loop over a `FrameSource` interface, re-seeding (the Connect adapter lives in `server`; tests use `sim.Net`) | `record`, `wal`, `mvcc`, `checkpoint`, `pkg/sim` |
+| `internal/auth` | Users, password hashes, grants, session tokens (db 0) | `keys`, `mvcc`, `internal/sim` (clock for expiry, randomness for salts) |
+| `internal/sequencer` | Groups, validation, maintenance tasks | `record`, `wal`, `mvcc`, `catalog`, `internal/sim` |
+| `internal/replica` | Apply loop over a `FrameSource` interface, re-seeding (the Connect adapter lives in `server`; tests use `sim.Net`) | `record`, `wal`, `mvcc`, `checkpoint`, `internal/sim` |
 | `internal/server` | Connect handlers, interceptors (session and replica token), metrics | everything above, Connect-RPC, `prometheus/client_golang` |
 | `gen/klebase/v1` | Go code generated from `proto/klebase/v1` (public) | protobuf, Connect-RPC |
 | `pkg/client` | Go SDK: Conn + Session, auth, data, transactions; the only way in | `gen/klebase/v1`, Connect-RPC; never `internal/` |
-| `cmd/klebase` | Server binary: flags, klebase.conf, wiring | `server`, `pkg/sim` (the real runtime) |
+| `cmd/klebase` | Server binary: flags, klebase.conf, wiring | `server`, `internal/sim` (the real runtime) |
 
 Rules: only `cmd/klebase` imports `server`; `wal` and `btree` never import `catalog` or `mvcc`;
 `catalog` sits below the sequencer, which checks store liveness at commit; `catalog` and
@@ -923,8 +926,8 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 28 | The SDK follows a server-supplied `advertise_addr` with the bearer token: a spoofed node harvests tokens, and the BFF becomes an SSRF relay | M4a | `Conn` redirects only to addresses it was configured with |
 | 29 | The node's per-address Login limit sees every BFF user as one address, so one attacker locks out all BFF logins; a per-user lockout lets anyone lock out `admin`; behind an Ingress the BFF's own per-IP limits see every user as the proxy's address, or trust a spoofable `X-Forwarded-For` | M4b / M5 | On the node: a cap on concurrent PBKDF2 checks and a per-user delay, never a lockout; per-IP limits stay in the BFF, which trusts `X-Forwarded-For` only from a configured proxy |
 | 30 | Replica GC and drop sweeps have no runner: maintenance tasks live in `sequencer`, which `replica` may not import, so a replica either grows without bound or breaks the dependency rule | M4a | Move the task steps into `mvcc`, or let `server` drive one shared task runner on both roles |
-| 31 | No package owns a node's lifecycle: startup recovery (checkpoint + WAL replay), the checkpoint writer and WAL retention need `wal`, `mvcc`, `checkpoint` and the sequencer, and only `server` may combine them | M3 | A small `internal/node` (imports `wal`, `mvcc`, `checkpoint`, `sequencer`, `pkg/sim`) that `server` wraps; it also runs row 30's tasks |
-| 32 | The M8 archive is underspecified: with the object store down, retention can never delete a segment, so the WAL grows without a cap; `pkg/sim` is standard library only, so an S3 implementation cannot live there; after a promote the archive holds two histories for the same LSNs | M8 | Cap local WAL at `max_wal_bytes` and stop accepting writes past it (never delete unarchived data); the `ObjectStore` interface and its local and simulated versions in `pkg/sim`, the S3 adapter in its own package; object names carry the timeline, and restore follows one timeline history |
+| 31 | No package owns a node's lifecycle: startup recovery (checkpoint + WAL replay), the checkpoint writer and WAL retention need `wal`, `mvcc`, `checkpoint` and the sequencer, and only `server` may combine them | M3 | A small `internal/node` (imports `wal`, `mvcc`, `checkpoint`, `sequencer`, `internal/sim`) that `server` wraps; it also runs row 30's tasks |
+| 32 | The M8 archive is underspecified: with the object store down, retention can never delete a segment, so the WAL grows without a cap; `internal/sim` is standard library only, so an S3 implementation cannot live there; after a promote the archive holds two histories for the same LSNs | M8 | Cap local WAL at `max_wal_bytes` and stop accepting writes past it (never delete unarchived data); the `ObjectStore` interface and its local and simulated versions in `internal/sim`, the S3 adapter in its own package; object names carry the timeline, and restore follows one timeline history |
 | 33 | Replication RPCs (WatchWAL, FetchCheckpoint, AckWAL) share the client port, so an Ingress to the primary exposes them; the replica sends its static token to whatever answers `primary_addr` | M4a | A second listener for ops RPCs, never behind the Ingress; the primary proves itself (mutual TLS or a challenge) before the replica sends its token |
 | 34 | `--reseed` "acts once" has no durable record, and one StatefulSet args list serves both pods: a flag left in place lets a healthy replica wipe itself when a primary returns on an empty disk | M4a | A one-shot marker file in the data directory naming the history it may discard, deleted after use; the flag alone does nothing |
 | 35 | Clients, the replica link and `/health` share one port and one 1,000-connection cap with no per-caller quota: idle unauthenticated connections block WatchWAL and fail liveness | M4a | Reserved capacity for ops RPCs and probes (row 33's listener); read-header and idle timeouts; per-address caps |

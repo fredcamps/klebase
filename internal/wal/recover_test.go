@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/fredcamps/klebase/internal/record"
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 // buildLog appends n groups (LSN 1..n, one batch each, values of valueLen bytes)

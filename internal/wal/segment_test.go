@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/fredcamps/klebase/internal/record"
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 // scriptedRand returns its ids in order, 8 bytes each, big-endian; then io.EOF.

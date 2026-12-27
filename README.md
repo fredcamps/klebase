@@ -63,7 +63,7 @@ are left out on purpose.
 | MVCC | Old versions are kept for a retention window; time-travel reads |
 | Sequencer | One writer: group commit, compare-and-set batches, GC, checkpoints |
 | Replica | Streams the WAL and serves reads; manual promotion |
-| `pkg/sim` | Seeded simulation of crashes, torn writes, bit flips, slow links |
+| `internal/sim` | Seeded simulation of crashes, torn writes, failed fsyncs, slow links |
 
 Full design and the reasoning behind each choice:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -136,7 +136,8 @@ See "Deliberately not built" in the architecture document for the reasons.
 | `internal/sequencer` | Single writer: group commit, validation, GC, checkpoints |
 | `internal/replica` | Replica apply loop and re-seeding |
 | `internal/server` | Connect-RPC API |
-| `pkg/sim` | Simulation runtime and fault injection |
+| `internal/sim` | Simulation runtime and fault injection |
+| `pkg/simrand` | Randomness: the OS source and a seeded one (public, for the BFF) |
 | `pkg/client` | Go SDK: login, data, optimistic transactions; the only way in |
 | `proto/`, `gen/` | API definitions and generated code (M4a) |
 | `bff/` | Backend for the web UI, a separate Go module `klebase-bff` (M5) |

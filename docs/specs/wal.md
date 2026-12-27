@@ -6,7 +6,7 @@ recovery, Append, segment file, "Done when"), docs/ARCHITECTURE.md Tier 4 (WAL)
 ## Goal
 
 A log that never loses an acknowledged group: every group `Append` returned nil for
-is recovered byte for byte after any crash the `pkg/sim` model allows, and recovery
+is recovered byte for byte after any crash the `internal/sim` model allows, and recovery
 tells a torn tail (truncate it) from corruption (refuse to start).
 
 ## Scope
@@ -22,7 +22,7 @@ Not here: rotation, the 64 MiB cap and the in-place rewrite after a failed fsync
 (M3, known issue 22); SetHorizon (M3); retention and checkpoints (M3); group commit
 and LSN assignment (`internal/sequencer`, M2); preallocation (never).
 
-Needs from `pkg/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
+Needs from `internal/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
 first, in the step that uses it):
 - `FS.List() ([]string, error)`: the names in the directory, sorted (step 3: `Open`
   needs it to find the segment)
@@ -208,6 +208,6 @@ Verification (mutation checks, run by hand, not committed)
   segments (needed by M3 rotation).
 - W4 (decided 2026-12-27): M1 recovery reads the whole segment at once.
 - W5 (decided 2026-12-27): `ErrPoisoned` wraps the first I/O error.
-- W6 (decided 2026-12-27): the WAL needs `FS.List` from `pkg/sim`, added there
+- W6 (decided 2026-12-27): the WAL needs `FS.List` from `internal/sim`, added there
   spec and test first in step 3. MemFS bit flips are not needed in M1: step 4
   tests rewrite a segment through the FS API, and the crash loop has none.

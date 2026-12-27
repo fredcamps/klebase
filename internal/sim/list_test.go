@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/fredcamps/klebase/pkg/sim"
+	"github.com/fredcamps/klebase/internal/sim"
 )
 
 // list calls fsys.List and fails the test on an error.

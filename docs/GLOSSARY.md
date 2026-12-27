@@ -70,7 +70,7 @@ on a filesystem, and in production that filesystem should sit on block
 storage that honours `fsync`.
 
 **File storage.** Data addressed by path and offset, through a filesystem:
-create, write, sync, rename. Klebase uses only this, through `pkg/sim`'s
+create, write, sync, rename. Klebase uses only this, through `internal/sim`'s
 `FS` interface. A network filesystem (NFS, SMB) is file storage served over
 the network, and its `fsync` is often weaker than a local disk's.
 *Example:* the WAL is the file `00000001-0000000000000001.wal`; Klebase
@@ -614,7 +614,7 @@ torn writes, failed syncs, bit flips, dropped messages.
 **MemFS.** Klebase's in-memory fake filesystem that follows the crash model
 (page by page) and can be crashed at any operation.
 
-**OSFS.** The real implementation of `pkg/sim`'s `FS` interface: plain files in
+**OSFS.** The real implementation of `internal/sim`'s `FS` interface: plain files in
 one data directory through Go's `os` package. Its Sync is `F_FULLFSYNC` on
 macOS and `fsync` on Linux, and it creates files with mode `0600`. It cannot
 be crashed on purpose, so tests check its crash behaviour on MemFS and only

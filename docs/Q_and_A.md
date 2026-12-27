@@ -118,7 +118,7 @@ header-only last segment found at startup is deleted and re-created.
 ### 10. How do you test crash safety without pulling the plug? (M1, ARCHITECTURE.md › Tier 5)
 <details><summary>Answer</summary>
 
-Everything that touches the disk goes through `pkg/sim`. MemFS keeps synced
+Everything that touches the disk goes through `internal/sim`. MemFS keeps synced
 bytes and, on a simulated crash, keeps any subset of unsynced 4 KiB pages,
 in any order, possibly garbled. A simulated process restart (kill -9) is
 different: unsynced bytes stay readable but are still not durable, so
