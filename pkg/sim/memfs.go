@@ -142,6 +142,17 @@ func (m *MemFS) PowerLoss() {
 	m.durableDir = maps.Clone(after)
 }
 
+// Restart simulates the process being killed (kill -9) while the machine keeps
+// running: every open handle dies, but the page cache survives, so every written
+// byte and every unsynced Create or Remove stays visible. Nothing becomes durable: a
+// later PowerLoss loses the same things it would have lost without the restart
+// (spec R8). It draws no random numbers.
+func (m *MemFS) Restart() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gen++
+}
+
 // entryAfterCrash returns the file a name points to after a power loss, or nil if
 // the name is gone; cur is the entry as reads see it and old the durable one (nil
 // when missing). The caller holds m.mu.

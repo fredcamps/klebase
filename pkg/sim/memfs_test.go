@@ -594,3 +594,58 @@ func TestMemFSRemoveMissingFails(t *testing.T) {
 		t.Fatalf("remove missing: err = %v, want fs.ErrNotExist", err)
 	}
 }
+
+// Spec test 7 (R8): after a process restart old handles die, but every written byte
+// and every unsynced create stay readable; they are still not durable, so a power
+// loss afterwards can lose them as if the restart never happened.
+func TestMemFSRestartKeepsUnsyncedStateReadableButNotDurable(t *testing.T) {
+	const page = 4096
+	data := pattern(9 * page)
+	n := seedCount(t)
+	lostBytes, lostCreate := 0, 0
+
+	for seed := range uint64(n) {
+		fs := sim.NewMemFS(seed)
+		f := create(t, fs, "wal")
+		writeAll(t, f, data[:page])
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		writeAll(t, f, data[page:])
+		g, err := fs.Create("new") // no SyncDir: the name is not durable
+		if err != nil {
+			t.Fatalf("seed %d: create new: %v", seed, err)
+		}
+		writeAll(t, g, []byte("abc"))
+
+		fs.Restart()
+
+		if _, err := f.Size(); !errors.Is(err, sim.ErrCrashed) {
+			t.Fatalf("seed %d: old handle after restart: err = %v, want ErrCrashed", seed, err)
+		}
+		if got := readAll(t, fs, "wal"); !bytes.Equal(got, data) {
+			t.Fatalf("seed %d: after restart got %d bytes, want all %d", seed, len(got), len(data))
+		}
+		if got := readAll(t, fs, "new"); !bytes.Equal(got, []byte("abc")) {
+			t.Fatalf("seed %d: unsynced create after restart: %q, want %q", seed, got, "abc")
+		}
+
+		fs.PowerLoss()
+
+		got := readAll(t, fs, "wal")
+		if len(got) < page || !bytes.Equal(got[:page], data[:page]) {
+			t.Fatalf("seed %d: synced page lost after restart then power loss", seed)
+		}
+		if len(got) < len(data) {
+			lostBytes++
+		}
+		if _, err := fs.Open("new"); errors.Is(err, iofs.ErrNotExist) {
+			lostCreate++
+		}
+	}
+
+	if lostBytes == 0 || lostCreate == 0 {
+		t.Errorf("power loss after restart: lost bytes %d, lost create %d over %d seeds; "+
+			"want both > 0 (the restart must not make anything durable)", lostBytes, lostCreate, n)
+	}
+}
