@@ -39,7 +39,7 @@ make all                                 # fmt, vet, test
 | `make test` | `go test ./...` | — |
 | `make race` | tests with the race detector | yes |
 | `make cover` | coverage summary | no |
-| `make lint` | `golangci-lint`, if installed | no |
+| `make lint` | `golangci-lint` on the root module (must be installed; CI also lints `bff/`) | yes |
 
 CI must be green before a pull request is merged.
 

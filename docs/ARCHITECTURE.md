@@ -125,7 +125,7 @@ Response:
 5  Klebase ── token = user_id ‖ token_epoch ‖ expiry ‖ HMAC, plus superuser flag ──▶ pkg/client
 6  pkg/client ── Session (holds the token) ──▶ BFF
 7  BFF        session id = 32 random bytes → {Session, user, idle 30 min, max 12 h}
-8  BFF ── 200 + Set-Cookie: __Host-session=<id>; HttpOnly; Secure; SameSite=Strict ──▶ Browser
+8  BFF ── 200 + Set-Cookie: __Host-session=<id>; Path=/; HttpOnly; Secure; SameSite=Strict ──▶ Browser
 ```
 - Wrong user *or* wrong password: `UNAUTHENTICATED`, with the same message for
   both. Too many attempts: `RESOURCE_EXHAUSTED`.
@@ -548,6 +548,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    body  = [ fmt u8 | first_lsn u64 | commit_unix_ms i64 | batch_count u16 | batches… ]
    batch = [ op_count u16 | ops… ]; batch i has LSN first_lsn + i; ≤ 65,535 of each
    op    = [ type u8 | db_id u32 | store_id u32 | key_len u16 | key | value_len u32 | value ]
+           key_len ≥ 1: the encoder rejects an empty key
            Put = 1 · Delete = 2 (no value_len, no value)
            type 3 is reserved for SetHorizon (M3): [ type | db_id = 0 | store_id = 0 |
            horizon u64 ] (no key), alone in its batch and taking that batch's LSN; until
@@ -581,15 +582,19 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
               so no stale valid frame can sit after the tail
    sync     = File.Sync (F_FULLFSYNC on macOS, fsync on Linux); never fdatasync (not on darwin)
    recovery: read frames in order, checking CRC and consecutive LSNs.
-             bad frame = len over max_frame_bytes or past the end, or a CRC mismatch. A frame
+             bad frame = len over max_frame_bytes or past the end, a tail shorter than the
+             8-byte len|crc prefix, or a CRC mismatch (a len too short to decode is decided
+             by the CRC alone). A frame
              whose CRC verifies but whose body fails to decode (wrong fmt, unknown type, zero
-             count, SetHorizon not alone, a length that overruns the body, trailing bytes)
+             count, key_len = 0, SetHorizon not alone, a length that overruns the body, trailing bytes)
              was written intact: always ErrCorrupt, never torn. Each package owns its own
              sentinel (record.ErrCorrupt, wal.ErrCorrupt, keys.ErrCorrupt), matched with
              errors.Is; wal wraps a record decode error so it also matches wal.ErrCorrupt
              A bad frame in the last segment with no valid frame after it is a torn tail
-             (never acknowledged): truncate there and Sync the file before the first
-             append (an unsynced truncate may revert on a crash). Anything else (a bad
+             (never acknowledged): truncate there. Truncated or not, Sync the last segment
+             before recovery returns (an unsynced truncate may revert on a crash, and a
+             killed process leaves unsynced bytes readable); a failed Sync there returns
+             the I/O error. Anything else (a bad
              frame in an earlier segment, a valid frame after a bad one, an LSN gap) is
              corruption: refuse to
              start with ErrCorrupt. From M3 (known issue 22): before the first append,
@@ -599,7 +604,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
              cache and a plain Sync persists nothing; acknowledging frames after them would
              turn a later power loss into "valid frame after a bad one"
              "valid frame after": scan every later offset of the segment for a candidate (fmt
-             matches, len ≤ max_frame_bytes and ≤ remaining bytes); only candidates get a CRC
+             matches unless len = 0, len ≤ max_frame_bytes and ≤ remaining bytes); only
+             candidates get a CRC
              check, which segment_id makes unforgeable; from M3, 64 MiB segments bound the
              scan. A group is written only after the previous Sync, so a torn tail is always
              the last frame
@@ -724,22 +730,26 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
   sim.Runtime interface: FS · Clock · Rand · Net (the replica link); real and simulated
   implementations; a single scheduler, so every run replays exactly by seed.
 
-  Faults: crash at any write · torn frame · unsynced pages persisted out of order ·
+  Faults: crash at any write · process restart (unsynced bytes stay readable) · torn frame ·
+          unsynced pages persisted out of order ·
           fsync error (log poisoned; the clean-but-readable page model from M3) · bit flip
           in WAL, segment header or checkpoint ·
           full disk · dropped, delayed or reordered link · replica down longer than WAL
           retention · client hangs mid-scan · CAS races inside one group
 
   Oracle (checked after every run against a plain map-of-versions reference model)
-   1. after a crash, recovery either restores every acknowledged write or refuses to start
-      with ErrCorrupt; it never silently drops one (except a bit flip in the last synced
-      frame, see WAL); on seeds without bit flips, recovery must succeed
+   1. after a crash, recovery restores every acknowledged write, refuses to start with
+      ErrCorrupt, or returns an injected I/O error (crash and recover again); it never
+      silently drops one (except a bit flip in the last synced
+      frame, see WAL); on seeds without bit flips, recovery never returns ErrCorrupt
    2. a Batch is all-or-nothing
    3. Get/RangeScan at X equal the reference model at X
    4. IndexScan at X equals the reference model's filtered rows at X, each row once (after M5)
    5. of two conflicting CAS writes, at most one commits, including inside one group
    6. the replica's history is always a prefix of the primary's history
-   7. a read that started at X ≥ gc_horizon returns the same result whatever GC does meanwhile
+   7. a read that started at X ≥ gc_horizon returns the same result whatever GC does meanwhile,
+      and after every GC step a fresh snapshot equals the reference model for every X in
+      [gc_horizon, applied_lsn], also after a checkpoint and recovery
    8. no index entry outlives the primary version it points to (after M5)
    9. a corrupt newest checkpoint still recovers with no acknowledged write lost
   10. no read or scan returns an entry from another store; dropped data is never visible
@@ -767,8 +777,8 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 
 | Week | Deliverable | Done when |
 |---|---|---|
-| 1 | WAL framing and recovery (one segment; rotation in week 3), op type tags, a fuzzed frame decoder, plus a `pkg/sim` filesystem with torn writes and failed fsyncs | A crash-loop test over 10,000 seeds loses no acknowledged frame; fuzzing finds no panic |
-| 2 | Copy-on-write B+tree, key encoding with `db_id ‖ store_id` prefixes, visibility rules, snapshot reads, context cancellation | Oracle check 3 passes against the reference model; a Scan with a cancelled context stops with `ctx.Err()` |
+| 1 | WAL framing and recovery (one segment; rotation in week 3), op type tags, plus a `pkg/sim` filesystem with torn writes and failed fsyncs (decoder fuzzing: week 2) | A crash-loop test over 10,000 seeds loses no acknowledged frame |
+| 2 | Copy-on-write B+tree, key encoding with `db_id ‖ store_id` prefixes, visibility rules, snapshot reads, context cancellation; WAL decoder fuzzing | Oracle check 3 passes against the reference model; a Scan with a cancelled context stops with `ctx.Err()`; fuzzing finds no panic |
 | 3 | Sequencer with group commit and OCC, Batch rules, maintenance tasks (GC, drop sweeps), checkpoints, WAL rotation, stores | Oracle checks 1, 2, 5, 7, 9 and 10 pass |
 | 4 | M4a + M4b: Connect-RPC API, users, grants and session tokens, SDK Conn and Session, limits, config file, graceful shutdown, SDK transactions, `WatchWAL`, the replica, re-seeding, AT_LEAST reads | Oracle checks 6, 11 and 12 pass with the link faults turned on |
 | 5 | BFF (`bff.v1`, `--demo`), Web IDE, metrics, README and one benchmark | A 3-minute demo video |
@@ -877,7 +887,7 @@ at the root skips nested modules. The web app (`web/`) is generated from `bff.v1
 ## Known design issues
 
 Open problems, each to be settled when its milestone starts; closed rows keep their number.
-Rows 33–51 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26 reviews;
+Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26 reviews;
 "(uncertain)" marks a finding not yet verified against the text.
 
 | # | Issue | When | Direction |
@@ -896,14 +906,14 @@ Rows 33–51 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 12 | Replica "acknowledged LSN" is not defined as received or fsynced | M4a | Fsynced only, sent with `AckWAL` |
 | 13 | Key 4 KiB and value 1 MiB limits do not fit 4 KB pages | M4a / M6 | Overflow pages, or lower limits before the API is frozen |
 | 14 | A replica that writes many frames per Sync can turn a crash into "valid frame after a bad one"; flow 5 says "append; fsync; mvcc.Apply" per frame, and "a torn tail is always the last frame" holds only for that | M4a | Replica truncates at its first bad frame and fetches the rest again from the primary (re-seed if gone); choose one Sync policy (per frame or per group of frames) before M4a, since it sets the replica's recovery rule |
-| 15 | `unmodified_since(L)` passes wrongly once GC has removed a newer tombstone | M3 | A condition with L < gc_horizon → OUT_OF_RANGE (what "a transaction older than the retention" already promises) |
+| 15 | `unmodified_since(L)` passes wrongly once GC has removed a newer tombstone | M3 | `unmodified_since(L)` with L < gc_horizon → OUT_OF_RANGE (what "a transaction older than the retention" already promises); `expected_version` and `must_not_exist` are unaffected |
 | 16 | Retention is undefined with fewer than two valid checkpoints | M3 | WAL floor = LSN 1 until two checkpoints exist |
 | 17 | An idle database writes SetHorizon forever (each one takes a new LSN, which later moves the horizon) | M3 | Compute the horizon over client-write LSNs only; log SetHorizon only when it moves |
 | 18 | Split brain under automatic restarts: an orchestrator (Kubernetes) restarts a crashed old primary as primary after a manual promote, so two nodes accept writes | After M5 | Role per node from one controlled source (a ConfigMap), never the pod number; a `fenced` role that serves nothing; a node that starts as primary but finds a *different* history on its peer (timeline, or the CRC at its last LSN) refuses writes; timeline numbers are never compared as "newer". See DEPLOYMENT.md |
 | 19 | Node addresses are not defined for orchestrators: "the primary's address" in FAILED_PRECONDITION could be a pod IP that changes on restart, and a replica may keep a stale resolved IP; DEPLOYMENT.md configures clients with Service names while row 28 redirects only to configured addresses, so a write sent to `klebase-read` cannot follow its redirect | M4a | `advertise_addr` per node (a stable DNS name such as `klebase-0.klebase:7070`) returned in FAILED_PRECONDITION and Status; the replica resolves `primary_addr` again on every reconnect; clients configure the list of `advertise_addr`s, and a Service name is only an entry point |
 | 20 | Upgrade compatibility is undefined: during a rolling upgrade a new replica reads frames from an old primary (or the reverse), and the docs do not say which `fmt` versions a binary accepts | After M5 | Each binary reads `fmt` N and N−1 and writes N only after every node runs it; upgrade replicas first, the primary last; the WatchWAL handshake carries each side's highest `fmt`, and a replica that cannot read the primary's `fmt` refuses to stream |
 | 21 | BFF sessions live only in its memory: a BFF restart logs everyone out, and a session outlives a Revoke until its next Klebase call | M5 | Accept for one BFF; every bff.v1 call goes through Klebase, which re-checks grants and token_epoch; shared sessions are not built |
-| 22 | M1 leaves out the fsyncgate rewrite: after a failed fsync and a restart without a crash, never-durable bytes read back as valid frames | M3 | Before the first append, rewrite (header included) and Sync the last segment; M1 poisons the log on a failed Sync and its tests restart only through a simulated crash |
+| 22 | M1 leaves out the fsyncgate rewrite: after a failed fsync and a restart without a crash, never-durable bytes read back as valid frames | M3 | Before the first append, rewrite (header included) and Sync the last segment; M1 poisons the log on a failed Sync, and after a failed Sync its tests restart only through a simulated crash |
 | 23 | "Same history" cannot be proven when `from` is below the primary's WAL floor (the frame whose CRC would be compared is gone), so a primary restarted on an empty disk can still trigger an automatic re-seed | M4a | Random `cluster_id`, written to db 0 by a primary only, on its first start with an empty WAL, and carried in the WatchWAL handshake: a mismatch → stop; a match with `from` below the floor → re-seed; a replica with no `cluster_id` and an empty WAL may join |
 | 24 | "Bump the timeline only on a real promote" has no durable record of the previous role, and recovery deletes a header-only segment, which may hold the only copy of a new timeline | M4a | A `node_state` file {last role, timeline}, written temp → fsync → rename → fsync directory, before the new segment |
 | 25 | "The last superuser cannot be dropped" races: two concurrent DropUser calls each see two superusers and both commit | M4b | A `superuser_count` key in store 2; every Batch that changes it carries `expected_version` |
@@ -921,7 +931,7 @@ Rows 33–51 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 37 | Health says only "up": poisoned, fenced, re-seeding and stopped-on-mismatch states have no probe meaning, so a poisoned primary stays live and a fenced replica stays in `klebase-read` | M4a | Poisoned → the process exits (fail-stop; the restart runs recovery); readiness is false while fenced, re-seeding or stopped |
 | 38 | Message and key limits are settings, but `key_len u16` and `max_frame_bytes` are format constants: a raised limit admits a Batch that never fits a frame | M4a | Check settings against the format constants at startup and refuse to start past them |
 | 39 | The checkpoint header has no timeline, `cluster_id` or CRC of its last frame, so a freshly re-seeded replica cannot prove its history in the handshake; how FetchCheckpoint fits the 4 MiB message limit is unspecified (uncertain) | M4a | History identity (cluster_id, timeline, last frame's wire CRC) in the checkpoint header; FetchCheckpoint streams chunks |
-| 40 | M4a treats loopback as the auth boundary: any local user, or a browser page using DNS rebinding against 127.0.0.1, can call DropStore | M4a | A Host header allow-list; destructive RPCs need a token even on loopback |
+| 40 | M4a treats loopback as the auth boundary: any local user, or a browser page using DNS rebinding against 127.0.0.1, can call DropStore | M4a / M4b | M4a: a Host header allow-list; M4b: destructive RPCs need a token even on loopback |
 | 41 | The GC horizon follows the wall clock and SetHorizon is irreversible: a clock jump forward collects all history, and after it steps back `max(previous, now)` freezes the time index | M3 | Bound how far the horizon moves per step; a backwards clock keeps the horizon and logs it |
 | 42 | "Unforgeable" overstates a CRC (it has no key), and the resync scan is quadratic: a WRITE user can plant candidate headers in values and slow recovery to minutes | M3 | Call the CRC corruption detection only; check the expected `first_lsn` before computing a CRC; give the scan a byte budget |
 | 43 | ChangePassword does not say it needs the old password: a stolen 12 h token changes it, and the epoch bump locks the owner out (uncertain) | M4b | Re-authenticate inside ChangePassword |
@@ -933,3 +943,11 @@ Rows 33–51 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 49 | The BFF's "three possible responses" to Save leave out OUT_OF_RANGE (L < gc_horizon): a form open longer than the retention gets an unmapped outcome (uncertain) | M5 | Map OUT_OF_RANGE to "the data changed, reload" |
 | 50 | `sess.Put` is called a Batch RPC while the RPC list has Put and Delete RPCs; "only through pkg/client" conflicts with the BFF importing `gen/klebase/v1`, which allows raw clients that skip row 28's redirect rule | M4a / M5 | Pick one RPC shape; the BFF imports only `pkg/client` (checked with `go list`) |
 | 51 | "No merge (underfull nodes allowed)": GC and drop sweeps leave empty leaves that are never unlinked, so a dropped store's skeleton lives until restart | M3 | Unlink empty nodes, or measure the cost before deciding |
+| 52 | Retention deletes several segments with no stated order or directory Sync, so a crash can keep one delete and revert another, leaving a hole in the segment chain (`ErrCorrupt` without a bit flip) | M3 | Delete oldest-first with a directory Sync after each, or ignore segments wholly below the checkpoint floor |
+| 53 | Session tokens are not bound to a timeline while user_id comes from a counter that a promote can roll back: an unshipped user's token authenticates as the next user given the same id, and an acknowledged LogoutAll lost in a promote revives a stolen token | M4b | Random user ids, or the timeline in the token; row 9's "history changed" also invalidates tokens |
+| 54 | `unmodified_since(L)` passes across DropStore and re-create of the same name: a Batch names the store, not the store_id it read | M3 / M4a | Conditions carry the store_id they read, or L below the store's creation LSN aborts |
+| 55 | The primary re-CRCs frames for WatchWAL without first verifying the stored CRC, so a bit flip at rest ships as a valid frame (uncertain) | M4a | Verify the stored CRC before re-framing; test a flip during catch-up |
+| 56 | A GC step's budget (≤ N keys or ~200 µs) can stop inside one key: dropping a kept tombstone before the older versions it hides resurrects them in the published snapshot, and a checkpoint makes it permanent | M3 | Never split a key across steps, or delete oldest-first with the tombstone last; oracle check 7 with a key that has more versions than one budget |
+| 57 | Only `go.work` links `bff/` to the main module: `go mod tidy`, `GOWORK=off` or a Docker build with `bff/` as context tries to fetch `github.com/fredcamps/klebase` and fails | M5 | `require` plus `replace => ../` in `bff/go.mod`, or always build from the repo root with `go.work` |
+| 58 | Constant-time comparison is specified only for the replica token, not for the session token's HMAC or the PBKDF2 output; token field widths are unstated | M4b | `hmac.Equal` / `subtle.ConstantTimeCompare` for both; fixed-width `user_id ‖ token_epoch ‖ expiry` |
+| 59 | Compose file secrets keep host uid and mode: a non-root container cannot read a 0400 secret owned by the host user, and 0444 makes Klebase refuse to start (uncertain) | M5 | Fix the container uid, document `user:` or chown, and pre-create `/data` in the image |

@@ -20,6 +20,7 @@ with answers, are collected in [Q_and_A.md](Q_and_A.md).
 | M7 | Stretch: Raft-based failover | After M6 | Optional |
 | M8 | Stretch: object-store archive and point-in-time recovery | After M5 (needs only M3) | Optional |
 | M9 | Stretch: block device page store | After M6 | Optional |
+| M10 | Stretch: workload features (DAG orchestrator) | After M5 (needs only M4b) | Optional |
 
 Demo target: M1 + M2 working and tested by 2027-01-05. M3 onwards continues
 after the demo.
@@ -36,7 +37,7 @@ One line per feature. Details and done criteria are in the milestone sections be
 
 | Feature | Milestone |
 |---|---|
-| Checksummed WAL (one segment) with crash recovery; fuzzed decoder | M1 |
+| Checksummed WAL (one segment) with crash recovery (decoder fuzzing in M2) | M1 |
 | Simulated filesystem: crashes, torn writes, failed fsyncs, bit flips (`pkg/sim`) | M1 |
 | Copy-on-write B+tree; order-preserving keys with `db_id ‖ store_id` prefixes | M2 |
 | MVCC snapshot reads and time-travel reads | M2 |
@@ -68,6 +69,7 @@ One line per feature. Details and done criteria are in the milestone sections be
 | Raft-based automatic failover | M7 |
 | Object-store archive of WAL segments and checkpoints; point-in-time recovery | M8 |
 | Stage 2 page store on a raw block device (`O_DIRECT`) | M9 |
+| Workload features: client Watch, logged DeleteRange, cross-store Batches, prefix grants, service accounts, client contract | M10 |
 | Kubernetes deployment: StatefulSet, fencing (issue 18), see [DEPLOYMENT.md](DEPLOYMENT.md) | After M5 |
 
 ### Deliberately not built
@@ -79,6 +81,54 @@ foreign keys / table relations · engine per store · multiple databases ·
 renaming stores · in-process (embedded) client · query language and optimizer ·
 buffer manager (until M6).
 Reasons: see "Deliberately not built" in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+### Consumer: DAG orchestrator (open, decide after M2)
+
+A separate project may use Klebase as its state store (usable from M4b: until then the
+server listens on loopback only, so a client on another host cannot reach it). Not in scope
+yet; the Watch and DeleteRange gaps are planned as stretch work in M10.
+
+| Gap | Why the orchestrator needs it | Candidate |
+|---|---|---|
+| Client change feed: `Watch(store, prefix, from_lsn)`, filtered by grants | Scheduler and workers react to state changes without polling | M10 |
+| `DeleteRange` (or prefix delete) inside a store, logged in the WAL (a new op type or tombstones; the drop sweep is unlogged and cannot be reused) | The tree is in memory until M6; run history must be deleted; memory frees only after the retention | M10 |
+| RangeScan page size and continuation-token shape (paging itself is planned in M4a); the token carries `read_at` and the timeline | Listing thousands of runs page by page; a listing longer than the retention gets `OUT_OF_RANGE` | M4a |
+
+Usable from M4b behind a TLS proxy (M4a if everything runs on one host); polling works
+until a Watch exists. The orchestrator handles the rest itself: state encoded in keys
+until indexes (M5+); heartbeat keys plus CAS for leases; a counter key with
+`expected_version` for concurrency limits (no range validation); manual promote until M7.
+
+The orchestrator must:
+1. Run tasks at least once, and make them idempotent: a task can run twice after a
+   promote (lost acknowledged writes) or after a lease expiry (a stalled worker and its
+   replacement overlap); reconcile on "history changed"
+2. Keep task logs and outputs out of Klebase, and purge old runs from day one (live
+   keys stay in memory until M6; replay after an OOM rebuilds the same tree)
+3. Put a scheduler API in front: workers never get WRITE on the store (grants are per
+   store, and co-atomic state must share one store)
+4. Expire a lease when its version has not changed for T on the observer's monotonic
+   clock, never by wall-clock timestamps; restart every timer after any failed read or
+   write, a reconnect or a timeline change
+5. Put a random attempt id in each task value (never from a counter key, which a
+   promote can roll back); re-read on the primary after ABORTED, FAILED_PRECONDITION,
+   a timeout or "outcome unknown"
+6. Mark a run "creating" until all its Batches commit (1,000 ops per Batch)
+7. Claim tasks with lock keys, not row locks (locking transactions are not built). The
+   lease protocol is specified and tested in the orchestrator project; it must keep
+   these invariants:
+   - a claim carries `must_not_exist` on the lock key and `expected_version` on the
+     task's state key, so a finished task cannot be claimed again, and writes a fresh
+     random attempt id into the lock value; after a re-read of the lock key, ownership
+     is decided by that id only
+   - every holder Batch carries `expected_version` on the lock key; a finish writes the
+     final state and deletes the lock in one Batch
+   - the reaper's Batch carries `expected_version` = the lock version it timed, and
+     deletes the lock and writes the state with a new attempt id in one Batch
+   - the scheduler passes through the worker's {attempt id, lock version, timeline},
+     never a version it cached; a re-read version is adopted only if the attempt id
+     matches; every handle is dropped on "history changed"
+   - ABORTED does not say which condition failed: re-read, never read it as "taken"
 
 ---
 
@@ -118,25 +168,40 @@ Deliverables
       Sync survive as any subset of their pages, in any order, each possibly garbled;
       a page shared with synced bytes loses or garbles only the bytes past the synced
       size; fsync can fail and a write can fail or be short (returns an error; the log
-      is poisoned); crash at any operation; bit flips; 4 KiB pages;
+      is poisoned); crash at any operation; bit flips; 4 KiB pages; a process restart
+      (kill -9, injected only when no Sync has failed since the last simulated power loss)
+      is modelled separately from a power loss: unsynced bytes stay readable after a restart but are still not durable;
       create and delete survive a crash only after a Sync of the directory
       (before that, either outcome); after a crash a file's size is anywhere from its
       synced size to its written size, and unpersisted pages inside it read as zeros; an
       unsynced truncate may revert on a crash (the old bytes can reappear)
 - [ ] `internal/wal` frame format: one frame per group, `[len | crc32c(segment_id‖len‖body) | body]`,
       body = `fmt | first_lsn | commit_unix_ms | batch_count | batches…`;
-      op = `type | db_id | store_id | key_len u16 | key | value_len u32 | value`;
+      batch = `op_count u16 | ops…`;
+      op = `type | db_id | store_id | key_len u16 | key | value_len u32 | value`
+      (Delete has no `value_len` and no value); `key_len ≥ 1`: the encoder rejects an
+      empty key with an error, and a CRC-valid frame with `key_len = 0` is `ErrCorrupt`;
+      the smallest body is one constant owned by `internal/record`, used by the `record`
+      and `wal` tests;
       big-endian; `len ≤ max_frame_bytes` (8 MiB constant)
-- [ ] Recovery: an LSN gap is `ErrCorrupt`; truncate only a torn
-      tail, then Sync the file before the first append; resync scan with candidate checks after a bad frame (bad = len or CRC
-      failure); a CRC-valid frame that fails to decode is `ErrCorrupt`; a last segment no
+- [ ] Recovery: an LSN gap is `ErrCorrupt`; truncate only a torn tail; always Sync the
+      last segment before recovery returns, truncated or not (a killed process leaves
+      unsynced bytes readable in the page cache, and the model adopts a recovered frame);
+      a failed Sync there returns the I/O error and nothing is adopted; resync scan with
+      candidate checks after a bad frame (bad = len or CRC failure, or a tail shorter than
+      the 8-byte len|crc prefix; a len too short to decode is decided by its CRC alone:
+      bad if it fails, `ErrCorrupt` if it passes; with len = 0 there is no fmt byte, so
+      the scan skips the fmt check and never reads past the frame or EOF); a CRC-valid
+      frame that fails to decode is `ErrCorrupt`; a last segment no
       longer than its header is deleted, valid header or not; if no segment is left (or the
       directory is empty), a new one is created through the creation steps (first_lsn 1); refuse to start with `ErrCorrupt` on corruption elsewhere
 - [ ] `Append(group)`: one frame, one write + one `File.Sync` per group
 - [ ] Failed write or sync poisons the log; callers get "outcome unknown", never
-      "aborted"; oversized frames rejected before any allocation
+      "aborted"; oversized frames rejected before any allocation; M1 never retries a
+      failed Sync (after a failed Sync, tests restart only through a simulated crash,
+      known issue 22)
 - [ ] Every op carries a type tag (Put = 1, Delete = 2; 3 is reserved for SetHorizon in
-      M3); an unknown type, 3 included, or a zero batch/op count is `ErrCorrupt`
+      M3); an unknown type, 3 included, a zero batch/op count or `key_len = 0` is `ErrCorrupt`
 - [ ] Crash-loop seed count from the `KLEBASE_SEEDS` environment variable (200 when unset)
 - [x] golangci-lint in CI (approved 2026-12-26)
 - [ ] One segment file named `<timeline>-<first_lsn>.wal`, with a fixed 29-byte header
@@ -145,10 +210,17 @@ Deliverables
       move to M3
 
 Done when
-- A crash-loop test over 10,000 seeds never loses an acknowledged record
-- On seeds without bit flips, recovery always succeeds (never `ErrCorrupt`), and the
-  recovered log is the acknowledged frames plus at most the one frame in flight at
-  the crash, byte for byte
+- A crash-loop test over 10,000 seeds never loses an acknowledged record (except a bit
+  flip in the last synced frame, see below)
+- On seeds without bit flips, recovery never returns `ErrCorrupt`: it either succeeds,
+  with the acknowledged frames plus at most one unacknowledged frame, byte for byte,
+  or returns an injected I/O error (failed or short write, failed Sync), after which
+  the loop crashes and recovers again (never a retried Sync); after each successful
+  recovery the reference model adopts a recovered unacknowledged frame as committed
+- A tail of 1-7 bytes is a torn tail and is truncated; a zero-filled tail fails its CRC
+  and is truncated; a CRC-valid frame with batch_count = 0 is `ErrCorrupt`
+- After a simulated process restart (no power loss), recovery Syncs before it returns;
+  removing that Sync makes the crash loop fail
 - A group answered "outcome unknown" is present or absent after recovery as one frame
   (all its batches or none), and only at its assigned LSNs
 - Every single-bit flip in a frame is detected as a bad frame (by the length check or the CRC)
@@ -286,7 +358,11 @@ Deliverables
       recycled); recovery across segments (a bad frame in an earlier segment is
       `ErrCorrupt`); a crash or failed Sync during rotation is recovered
 - [ ] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor)
-- [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6–8, 15–17, 22, 27 and 31 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6–8, 15–17, 22, 27, 31, 41, 42, 44, 45, 51, 52, 54 and 56 in ARCHITECTURE.md before coding
+      (issue 15: OUT_OF_RANGE for L < gc_horizon covers only `unmodified_since`; tests:
+      a live newest version with begin_lsn < gc_horizon passes `expected_version`; a key
+      whose tombstone GC dropped fails `expected_version` (ABORTED) and passes
+      `must_not_exist`)
 - [ ] Catalog in the system database (db_id 0): CreateStore, DropStore, ListStores in
       the one user database (db_id 1); store ids never reused; a sweep task deletes a
       dropped store's prefix
@@ -297,7 +373,9 @@ Done when
   the M1 "outcome unknown" rule still holds with the sequencer and checkpoints
 - Commit p99 does not spike while GC runs
 - Oracle check 10: no read crosses stores; dropped data stays invisible
-- Oracle check 7: a read at X ≥ gc_horizon gives the same result while GC runs
+- Oracle check 7: a read at X ≥ gc_horizon gives the same result while GC runs, and a
+  fresh snapshot after every GC step matches the model (a key with more versions than
+  one GC budget, known issue 56)
 
 Concepts to study first
 - Group commit; optimistic concurrency control
@@ -361,7 +439,7 @@ Deliverables
 - [ ] SDK `Insert(k, v)` = `Put` + `must_not_exist(k)` (`ABORTED` if the key exists);
       `Put` stays an upsert
 - [ ] Replica publishes `gc_horizon` only from applied `SetHorizon` ops
-- [ ] Resolve known design issues 9, 11–14, 19, 23, 24, 28 and 30 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 9, 11–14, 19, 23, 24, 28, 30, 33–35, 37–40, 44 (replica), 48, 50, 54 and 55 in ARCHITECTURE.md before coding
 
 Done when
 - The replica's history is always a prefix of the primary's, with dropped,
@@ -408,7 +486,7 @@ Deliverables
       `sess.LogoutAll`, `WhoAmI`, `ChangePassword` and user admin calls
 - [ ] Remove the loopback-only rule from M4a; warn at start when listening on a
       non-loopback address
-- [ ] Resolve known design issues 10, 25, 26 and 29 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 10, 25, 26, 29, 36, 40, 43, 46, 47, 48, 53 and 58 in ARCHITECTURE.md before coding
 
 Done when
 - Oracle check 11 passes on the primary and the replica
@@ -455,7 +533,7 @@ Deliverables
 - [ ] `--demo` bootstrap: generates the nodes' secret files (mode 0600) in its data
       directory, seeds a demo store and user, and prints that user's name and password,
       so one command runs the demo
-- [ ] Resolve known design issue 21 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 21, 29 (BFF part), 49, 50, 57 and 59 in ARCHITECTURE.md before coding
 - [ ] OpenMetrics endpoint via `prometheus/client_golang` (approved dependency, server only)
 - [ ] README: pitch, architecture diagram, how to run, guarantees,
       known limitations, "deliberately not built"
@@ -494,6 +572,11 @@ Done when
 - Three nodes: a majority of two is both, so two nodes cannot survive a failure
 - Validation moves to apply time, in log order
 - Linearizable reads via ReadIndex
+- If M7 is not built: semi-synchronous commit as a possible fallback (acknowledge only
+  after the replica's AckWAL; one extra round trip per commit; writes stop while the
+  replica is down). Open: it protects only what was acknowledged, not what readers on
+  the primary already saw (the primary publishes before it acknowledges); decide
+  whether publish waits for AckWAL, which conflicts with design decision 5
 
 ---
 
@@ -553,6 +636,69 @@ Review questions
 
 ---
 
+## M10 — Stretch: workload features (DAG orchestrator)
+
+**Goal:** remove the Klebase-side limits found for a DAG orchestrator (see "Consumer: DAG
+orchestrator"), without changing anything in "Deliberately not built".
+
+**In plain words:** clients can follow changes instead of polling, delete old data in
+bulk, update several stores at once, get narrower permissions and long-lived keys, and
+write a correct client in any language.
+
+Depends on M4b (grants); Watch and DeleteRange also touch M3 GC and checkpoints.
+
+Deliverables
+- [ ] Client `Watch(store, prefix, from_lsn)`: WatchWAL frames filtered by store, key prefix
+      and the caller's grants; a `from_lsn` below the WAL floor or a timeline change ends the
+      stream with a typed error, and the client resyncs with a RangeScan
+- [ ] `DeleteRange(store, start, end)`, logged (op type 4 or tombstones: open question;
+      a new op type needs a new `fmt` under known issue 20's upgrade rule); recovery and
+      the replica replay it like any other op
+- [ ] Batches across stores: one Batch may name several stores, grants are checked per
+      store, and the "one store per Batch" rule is dropped
+- [ ] Grants per key prefix (store + prefix); how overlapping grants combine is an open
+      question
+- [ ] Service accounts: long-lived API keys in db 0, shown once at creation, each revocable
+      on its own
+- [ ] Client contract (`docs/CLIENT_CONTRACT.md`): the rules a client outside `pkg/client`
+      must follow: transactions as Batch conditions, redirects only to configured addresses
+      (known issue 28), `AT_LEAST` tracking, "history changed" (known issue 9), no blind
+      retry after "outcome unknown", logging in again, RangeScan continuation
+
+Done when (draft: final once the open questions below are decided)
+- While `from_lsn` is at or above the WAL floor and the timeline is unchanged, a watcher
+  sees every logged change in its prefix once, in LSN order, across a reconnect, and
+  nothing outside its grants; otherwise it gets the typed resync error
+- DeleteRange passes the crash loop; a read at X below the delete's LSN still sees the
+  deleted keys until GC passes it
+- A Batch over two stores is all-or-nothing in the crash loop; a missing grant on either
+  store rejects the whole Batch
+- A prefix grant cannot read or write outside its prefix (tested at the prefix boundary,
+  including keys ending in `0x00` and `0xFF`)
+- Revoking one API key leaves the account's other keys working
+- A raw-RPC test client written only from the client contract passes the SDK's redirect,
+  `AT_LEAST` and "outcome unknown" tests
+
+Open questions (decide before M10 starts)
+- DeleteRange and the group overlay: a condition on a key inside a DeleteRange in the
+  same group is missed without a range-searchable overlay (not built); likely answer:
+  DeleteRange runs alone in its group. Also: one tombstone per key or a range tombstone
+- Watch: a resume token (timeline, lsn); one event per Batch or per frame (8 MiB frame vs
+  4 MiB message); a Revoke while a stream is open; how a DeleteRange event looks
+- Prefix grants: can a narrower grant reduce a wider one? RangeScan, DeleteRange and
+  Watch need a range-containment check
+- Service accounts: keys need a fast hash (PBKDF2 per RPC is too slow); known issues 10
+  and 26 apply to new keys on a lagging replica
+- Cross-store Batches: no format change (ops carry store_id); db 0 stores excluded
+
+Review questions
+1. Why must DeleteRange be logged, when the drop sweep is not?
+2. What does a cross-store Batch cost, given that every store shares one WAL and one
+   sequencer?
+3. Why do leases and TTLs stay in the client?
+
+---
+
 ## Progress log
 
 | Date | Milestone | Note |
@@ -560,3 +706,4 @@ Review questions
 | 2026-12-08 | M0 | Architecture reviewed and finalised |
 | 2026-12-23 | M0 | BFF and users-in-database redesign; review rounds continued to 2026-12-25 |
 | 2026-12-25 | M0 | Seven review rounds since the redesign, five in a row "ready to freeze"; design frozen until M1 passes |
+| 2026-12-26 | M0 | Review rounds added known issues 33–59 and M10 (stretch); M1 changes: crash model (process restart), frame layout, empty keys rejected, bad-frame definition, recovery Sync and outcomes, oracle; fuzzing moved to M2 |

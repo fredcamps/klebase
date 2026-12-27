@@ -56,8 +56,9 @@ the last segment before the first append so those bytes become dirty again
 ### 4. How do you tell a torn tail from corruption in the middle of the log? (M1)
 <details><summary>Answer</summary>
 
-After a bad frame (len or CRC failure), scan every later offset for a
-candidate frame (fmt matches, `len ≤ max_frame_bytes` and ≤ remaining bytes)
+After a bad frame (len or CRC failure, or a tail shorter than the len|crc
+prefix), scan every later offset for a
+candidate frame (fmt matches unless `len = 0`, `len ≤ max_frame_bytes` and ≤ remaining bytes)
 and CRC-check only candidates. No valid frame after it → torn tail,
 truncate. A valid frame after it → corruption. The CRC includes the random
 `segment_id`, so old bytes or copied frames cannot pass by accident.
@@ -119,7 +120,9 @@ header-only last segment found at startup is deleted and re-created.
 
 Everything that touches the disk goes through `pkg/sim`. MemFS keeps synced
 bytes and, on a simulated crash, keeps any subset of unsynced 4 KiB pages,
-in any order, possibly garbled. A seeded random source makes each run
+in any order, possibly garbled. A simulated process restart (kill -9) is
+different: unsynced bytes stay readable but are still not durable, so
+recovery must Sync before it returns. A seeded random source makes each run
 replay byte for byte. 10,000 seeds run against an oracle; deliberately
 removing the fsync must make the test fail, which proves the test works.
 </details>
