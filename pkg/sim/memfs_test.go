@@ -3,7 +3,10 @@ package sim_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	iofs "io/fs"
+	"maps"
 	"os"
 	"strconv"
 	"testing"
@@ -751,5 +754,153 @@ func TestFailNthFailsOnlyTheNthCall(t *testing.T) {
 		if got := errors.Is(err, sim.ErrInjected); got != want {
 			t.Fatalf("call %d (%v): failed = %v, want %v", i, op, got, want)
 		}
+	}
+}
+
+// replayScenario runs a fixed sequence on a MemFS with the given seed that reaches
+// every random choice (unsynced pages, torn sectors, a truncate, an unsynced create,
+// a remove then create, two power losses and a restart) and returns what each name
+// holds at the end.
+func replayScenario(t *testing.T, seed uint64) map[string]string {
+	t.Helper()
+	const page = 4096
+	data := pattern(9 * page)
+	fs := sim.NewMemFS(seed)
+
+	a, err := fs.Create("a") // never dir-synced: the name itself is at risk
+	if err != nil {
+		t.Fatalf("seed %d: create a: %v", seed, err)
+	}
+	writeAll(t, a, data[:3*page])
+
+	w := create(t, fs, "wal")
+	writeAll(t, w, data[:page])
+	if err := w.Sync(); err != nil {
+		t.Fatalf("seed %d: sync wal: %v", seed, err)
+	}
+	writeAll(t, w, data[page:5*page])
+	if err := w.Truncate(3 * page); err != nil {
+		t.Fatalf("seed %d: truncate wal: %v", seed, err)
+	}
+	writeAll(t, w, data[:2*page])
+
+	z := create(t, fs, "z")
+	writeAll(t, z, data[:page])
+	if err := z.Sync(); err != nil {
+		t.Fatalf("seed %d: sync z: %v", seed, err)
+	}
+	if err := fs.Remove("z"); err != nil {
+		t.Fatalf("seed %d: remove z: %v", seed, err)
+	}
+	z2, err := fs.Create("z")
+	if err != nil {
+		t.Fatalf("seed %d: create z again: %v", seed, err)
+	}
+	writeAll(t, z2, data[page:2*page])
+
+	fs.PowerLoss()
+	if err := fs.Restart(); err != nil {
+		t.Fatalf("seed %d: restart: %v", seed, err)
+	}
+	if w2, err := fs.Open("wal"); err == nil {
+		writeAll(t, w2, data[:page])
+	}
+	fs.PowerLoss()
+
+	return state(t, fs, "a", "wal", "z")
+}
+
+// state returns, for each name, "missing" or "file:" followed by its bytes.
+func state(t *testing.T, fsys sim.FS, names ...string) map[string]string {
+	t.Helper()
+	out := make(map[string]string, len(names))
+	for _, name := range names {
+		_, err := fsys.Open(name)
+		switch {
+		case errors.Is(err, iofs.ErrNotExist):
+			out[name] = "missing"
+		case err != nil:
+			t.Fatalf("open %s: %v", name, err)
+		default:
+			out[name] = "file:" + string(readAll(t, fsys, name))
+		}
+	}
+	return out
+}
+
+// Spec test 10 (R14): the same seed and operations give the same bytes after every
+// crash, and among 100 other seeds at least one differs, so the seed is used.
+func TestMemFSReplaysBySeed(t *testing.T) {
+	for seed := range uint64(seedCount(t)) {
+		if first, second := replayScenario(t, seed), replayScenario(t, seed); !maps.Equal(first, second) {
+			t.Fatalf("seed %d: two runs differ", seed)
+		}
+	}
+	base := replayScenario(t, 0)
+	for seed := uint64(1); seed <= 100; seed++ {
+		if !maps.Equal(replayScenario(t, seed), base) {
+			return
+		}
+	}
+	t.Fatalf("seeds 1-100 all end like seed 0: the seed is not used")
+}
+
+// Spec test 11: every error path returns its documented error, and none panics.
+func TestMemFSErrorContracts(t *testing.T) {
+	open := func(t *testing.T) (*sim.MemFS, sim.File) {
+		t.Helper()
+		fs := sim.NewMemFS(1)
+		f := create(t, fs, "wal")
+		writeAll(t, f, []byte("abc"))
+		return fs, f
+	}
+	closed := func(t *testing.T) sim.File {
+		t.Helper()
+		_, f := open(t)
+		if err := f.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		return f
+	}
+	buf := make([]byte, 1)
+	readEOF := func(f sim.File, off int64) error {
+		n, err := f.ReadAt(buf, off)
+		if n != 0 {
+			return fmt.Errorf("read %d bytes, want 0", n)
+		}
+		return err
+	}
+
+	cases := []struct {
+		name string
+		call func(t *testing.T) error
+		want error
+	}{
+		{"write after close", func(t *testing.T) error { _, err := closed(t).Write(buf); return err }, iofs.ErrClosed},
+		{"read after close", func(t *testing.T) error { _, err := closed(t).ReadAt(buf, 0); return err }, iofs.ErrClosed},
+		{"sync after close", func(t *testing.T) error { return closed(t).Sync() }, iofs.ErrClosed},
+		{"size after close", func(t *testing.T) error { _, err := closed(t).Size(); return err }, iofs.ErrClosed},
+		{"truncate after close", func(t *testing.T) error { return closed(t).Truncate(0) }, iofs.ErrClosed},
+		{"close twice", func(t *testing.T) error { return closed(t).Close() }, iofs.ErrClosed},
+		{"create empty name", func(t *testing.T) error { _, err := sim.NewMemFS(1).Create(""); return err }, iofs.ErrInvalid},
+		{"create with slash", func(t *testing.T) error { _, err := sim.NewMemFS(1).Create("a/b"); return err }, iofs.ErrInvalid},
+		{"open empty name", func(t *testing.T) error { _, err := sim.NewMemFS(1).Open(""); return err }, iofs.ErrInvalid},
+		{"open with slash", func(t *testing.T) error { _, err := sim.NewMemFS(1).Open("a/b"); return err }, iofs.ErrInvalid},
+		{"remove empty name", func(t *testing.T) error { return sim.NewMemFS(1).Remove("") }, iofs.ErrInvalid},
+		{"remove with slash", func(t *testing.T) error { return sim.NewMemFS(1).Remove("a/b") }, iofs.ErrInvalid},
+		{"create existing", func(t *testing.T) error { fs, _ := open(t); _, err := fs.Create("wal"); return err }, iofs.ErrExist},
+		{"open missing", func(t *testing.T) error { _, err := sim.NewMemFS(1).Open("wal"); return err }, iofs.ErrNotExist},
+		{"remove missing", func(t *testing.T) error { return sim.NewMemFS(1).Remove("wal") }, iofs.ErrNotExist},
+		{"read negative offset", func(t *testing.T) error { _, f := open(t); _, err := f.ReadAt(buf, -1); return err }, iofs.ErrInvalid},
+		{"truncate negative", func(t *testing.T) error { _, f := open(t); return f.Truncate(-1) }, iofs.ErrInvalid},
+		{"read at end", func(t *testing.T) error { _, f := open(t); return readEOF(f, 3) }, io.EOF},
+		{"read past end", func(t *testing.T) error { _, f := open(t); return readEOF(f, 10) }, io.EOF},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := c.call(t); !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+		})
 	}
 }

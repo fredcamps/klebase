@@ -145,7 +145,11 @@ Faults (D2: a callback)
 10. Replay: two runs with the same seed and operations give identical bytes after
     every crash. Among 100 other seeds, at least one gives different bytes, which
     proves the seed is used at all (R14).
-11. Errors: no method panics; closed files return an error.
+11. Errors: no method panics. Every File method after Close, a second Close included,
+    returns `fs.ErrClosed`; an empty name or one with `/` returns `fs.ErrInvalid`;
+    Create of an existing name `fs.ErrExist`; Open or Remove of a missing name
+    `fs.ErrNotExist`; a negative ReadAt offset or Truncate size `fs.ErrInvalid`;
+    ReadAt at or past the end returns 0 bytes and `io.EOF`.
 12. Torn sector: over many seeds, a garbled page is seen with new sectors followed by
     zero sectors (R2).
 13. Stale handle: a write or read on a File opened before a crash returns an error
