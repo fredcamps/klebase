@@ -31,6 +31,10 @@ type FS interface {
 
 	// Open opens an existing file. It fails with fs.ErrNotExist if name is missing.
 	Open(name string) (File, error)
+
+	// SyncDir makes every earlier Create durable. Syncing a file's data does not make
+	// its name durable: a new file can vanish in a power loss until SyncDir.
+	SyncDir() error
 }
 
 // ErrCrashed is returned by every method of a File that was open when its FS lost

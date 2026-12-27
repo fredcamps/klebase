@@ -35,6 +35,20 @@ func pattern(n int) []byte {
 	return b
 }
 
+// create creates name and makes its directory entry durable (Create, then SyncDir),
+// as WAL segment creation does, so a power loss puts only the file's bytes at risk.
+func create(t *testing.T, fsys sim.FS, name string) sim.File {
+	t.Helper()
+	f, err := fsys.Create(name)
+	if err != nil {
+		t.Fatalf("create %s: %v", name, err)
+	}
+	if err := fsys.SyncDir(); err != nil {
+		t.Fatalf("sync dir after creating %s: %v", name, err)
+	}
+	return f
+}
+
 // writeAll writes p to f and fails the test on an error or a short write.
 func writeAll(t *testing.T, f sim.File, p []byte) {
 	t.Helper()
@@ -55,10 +69,7 @@ func TestMemFSPowerLossKeepsSyncedPrefixOfSharedPage(t *testing.T) {
 
 	for seed := range uint64(seedCount(t)) {
 		fs := sim.NewMemFS(seed)
-		f, err := fs.Create("wal")
-		if err != nil {
-			t.Fatalf("seed %d: create: %v", seed, err)
-		}
+		f := create(t, fs, "wal")
 		writeAll(t, f, data[:synced])
 		if err := f.Sync(); err != nil {
 			t.Fatalf("seed %d: sync: %v", seed, err)
@@ -119,10 +130,7 @@ func TestMemFSPowerLossKillsStaleHandles(t *testing.T) {
 	for _, op := range ops {
 		t.Run(op.name, func(t *testing.T) {
 			fs := sim.NewMemFS(1)
-			stale, err := fs.Create("wal")
-			if err != nil {
-				t.Fatalf("create: %v", err)
-			}
+			stale := create(t, fs, "wal")
 			writeAll(t, stale, want)
 			if err := stale.Sync(); err != nil {
 				t.Fatalf("sync: %v", err)
@@ -169,10 +177,7 @@ func TestMemFSPowerLossUnsyncedPageOutcomes(t *testing.T) {
 
 	for seed := range uint64(n) {
 		fs := sim.NewMemFS(seed)
-		f, err := fs.Create("wal")
-		if err != nil {
-			t.Fatalf("seed %d: create: %v", seed, err)
-		}
+		f := create(t, fs, "wal")
 		writeAll(t, f, data[:synced])
 		if err := f.Sync(); err != nil {
 			t.Fatalf("seed %d: sync: %v", seed, err)
@@ -239,10 +244,7 @@ func TestMemFSPowerLossTearsPagesPerSector(t *testing.T) {
 
 	for seed := range uint64(n) {
 		fs := sim.NewMemFS(seed)
-		f, err := fs.Create("wal")
-		if err != nil {
-			t.Fatalf("seed %d: create: %v", seed, err)
-		}
+		f := create(t, fs, "wal")
 		writeAll(t, f, data[:synced])
 		if err := f.Sync(); err != nil {
 			t.Fatalf("seed %d: sync: %v", seed, err)
@@ -325,10 +327,7 @@ func TestMemFSPowerLossCanRevertUnsyncedTruncate(t *testing.T) {
 
 	for seed := range uint64(n) {
 		fs := sim.NewMemFS(seed)
-		f, err := fs.Create("wal")
-		if err != nil {
-			t.Fatalf("seed %d: create: %v", seed, err)
-		}
+		f := create(t, fs, "wal")
 		writeAll(t, f, old)
 		if err := f.Sync(); err != nil {
 			t.Fatalf("seed %d: sync: %v", seed, err)
@@ -373,10 +372,7 @@ func TestMemFSSyncedTruncateIsFinal(t *testing.T) {
 
 	for seed := range uint64(seedCount(t)) {
 		fs := sim.NewMemFS(seed)
-		f, err := fs.Create("wal")
-		if err != nil {
-			t.Fatalf("seed %d: create: %v", seed, err)
-		}
+		f := create(t, fs, "wal")
 		writeAll(t, f, old)
 		if err := f.Sync(); err != nil {
 			t.Fatalf("seed %d: sync: %v", seed, err)
@@ -399,10 +395,7 @@ func TestMemFSSyncedTruncateIsFinal(t *testing.T) {
 // Spec test 4 (R5): Truncate cannot grow a file in M1.
 func TestMemFSTruncateCannotGrow(t *testing.T) {
 	fs := sim.NewMemFS(1)
-	f, err := fs.Create("wal")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
+	f := create(t, fs, "wal")
 	writeAll(t, f, []byte("abc"))
 	if err := f.Truncate(4); !errors.Is(err, iofs.ErrInvalid) {
 		t.Fatalf("truncate to a larger size: err = %v, want fs.ErrInvalid", err)
@@ -420,10 +413,7 @@ func TestMemFSSecondPowerLossKeepsWhatTheFirstLeft(t *testing.T) {
 
 	for seed := range uint64(seedCount(t)) {
 		fs := sim.NewMemFS(seed)
-		f, err := fs.Create("wal")
-		if err != nil {
-			t.Fatalf("seed %d: create: %v", seed, err)
-		}
+		f := create(t, fs, "wal")
 		writeAll(t, f, data[:page])
 		if err := f.Sync(); err != nil {
 			t.Fatalf("seed %d: sync: %v", seed, err)
@@ -439,5 +429,55 @@ func TestMemFSSecondPowerLossKeepsWhatTheFirstLeft(t *testing.T) {
 			t.Fatalf("seed %d: second power loss changed the file: %d bytes, then %d",
 				seed, len(first), len(second))
 		}
+	}
+}
+
+// Spec test 5 (R6): a created file survives a power loss only after SyncDir. Without
+// it the file is present on some seeds and absent on others, even though its data
+// was synced; with it, the file is always present with its bytes.
+func TestMemFSCreateSurvivesOnlyAfterSyncDir(t *testing.T) {
+	n := seedCount(t)
+	present, absent := 0, 0
+	for seed := range uint64(n) {
+		for _, syncDir := range []bool{false, true} {
+			fs := sim.NewMemFS(seed)
+			f, err := fs.Create("wal")
+			if err != nil {
+				t.Fatalf("seed %d: create: %v", seed, err)
+			}
+			writeAll(t, f, []byte("abc"))
+			if err := f.Sync(); err != nil {
+				t.Fatalf("seed %d: sync: %v", seed, err)
+			}
+			if syncDir {
+				if err := fs.SyncDir(); err != nil {
+					t.Fatalf("seed %d: sync dir: %v", seed, err)
+				}
+			}
+
+			fs.PowerLoss()
+
+			_, err = fs.Open("wal")
+			switch {
+			case err == nil:
+				if got := readAll(t, fs, "wal"); !bytes.Equal(got, []byte("abc")) {
+					t.Fatalf("seed %d: content %q, want %q", seed, got, "abc")
+				}
+				if !syncDir {
+					present++
+				}
+			case errors.Is(err, iofs.ErrNotExist):
+				if syncDir {
+					t.Fatalf("seed %d: file lost after SyncDir", seed)
+				}
+				absent++
+			default:
+				t.Fatalf("seed %d: open: %v", seed, err)
+			}
+		}
+	}
+	if present == 0 || absent == 0 {
+		t.Errorf("without SyncDir: present %d, absent %d over %d seeds; want both > 0",
+			present, absent, n)
 	}
 }

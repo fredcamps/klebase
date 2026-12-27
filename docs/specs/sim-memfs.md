@@ -46,8 +46,9 @@ FS
 - Errors wrap the `io/fs` sentinels in `*fs.PathError`, so callers use `errors.Is`
   the same way for OSFS and MemFS; a handle that predates a crash fails with
   `ErrCrashed`, a closed one with `fs.ErrClosed`.
-- `SyncDir(dir)`: makes earlier create and remove in `dir` durable. OSFS opens the
-  directory and calls Sync on it.
+- `SyncDir()`: makes earlier create and remove durable (one flat directory, D3).
+  OSFS opens its root directory and calls Sync on it. Syncing a file's data does
+  not make its name durable.
 
 File
 - Write (append at the current end), ReadAt, Truncate (shrink only), Size, Sync,

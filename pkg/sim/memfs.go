@@ -21,10 +21,11 @@ const (
 // concurrent use. Crash methods live on MemFS, not on FS, so code that holds an FS
 // cannot crash the disk (spec R15).
 type MemFS struct {
-	mu    sync.Mutex
-	files map[string]*memFile
-	gen   uint64     // crash generation; a handle from an older generation is dead
-	rng   *rand.Rand // every crash choice; seeded, so a run replays (spec R14)
+	mu         sync.Mutex
+	files      map[string]*memFile // the names as reads see them
+	durableDir map[string]*memFile // the names at the last SyncDir (spec R6)
+	gen        uint64              // crash generation; an older handle is dead
+	rng        *rand.Rand          // every crash choice; seeded, so a run replays (R14)
 }
 
 // memFile is the state of one file, which outlives handles and crashes.
@@ -53,8 +54,9 @@ var (
 // seed and operations give the same bytes after every crash (spec R14).
 func NewMemFS(seed uint64) *MemFS {
 	return &MemFS{
-		files: make(map[string]*memFile),
-		rng:   rand.New(newChaCha8(seed)),
+		files:      make(map[string]*memFile),
+		durableDir: make(map[string]*memFile),
+		rng:        rand.New(newChaCha8(seed)),
 	}
 }
 
@@ -88,16 +90,33 @@ func (m *MemFS) Open(name string) (File, error) {
 	return m.handle(name, f), nil
 }
 
-// PowerLoss simulates the machine losing power: every open handle dies, and each
-// file loses its unsynced bytes page by page (spec R1-R4). Files are visited in
-// name order, never map order, so a seed always draws the same choices.
+// SyncDir makes every earlier Create durable: the names as they are now survive a
+// power loss (spec R6).
+func (m *MemFS) SyncDir() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.durableDir = maps.Clone(m.files)
+	return nil
+}
+
+// PowerLoss simulates the machine losing power: every open handle dies, a name
+// created since the last SyncDir is kept or lost (R6), and each kept file loses its
+// unsynced bytes page by page (R1-R4). What is left becomes durable (R5a). Files are
+// visited in name order, never map order, so a seed always draws the same choices;
+// per name the draw order is: kept or lost (only if not durable), then its bytes.
 func (m *MemFS) PowerLoss() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gen++
 	for _, name := range slices.Sorted(maps.Keys(m.files)) {
-		m.files[name].loseUnsynced(m.rng)
+		f := m.files[name]
+		if m.durableDir[name] != f && m.rng.IntN(2) == 0 {
+			delete(m.files, name) // the directory entry never reached the disk
+			continue
+		}
+		f.loseUnsynced(m.rng)
 	}
+	m.durableDir = maps.Clone(m.files)
 }
 
 // loseUnsynced applies a power loss to one file. The exact prefix P = min(L, S) stays
