@@ -197,6 +197,10 @@ already a plan (a point or a range on one store).
 rebuilds the state.
 *Example:* `Put("user:42", "Ana")` is first appended to the WAL; only after
 the sync does the tree change.
+In Klebase (`internal/wal`, M1): `Append` writes one group as one frame with one
+write and one Sync; `Open` recovers the log, Syncs it, then replays it. One
+segment in M1; the crash loop proves no acknowledged group is lost over 10,000
+seeds.
 
 **Frame.** One record in the WAL: `[length | checksum | body]`. In Klebase, one
 frame holds one whole group of batches.
@@ -233,6 +237,28 @@ acknowledged, and it is safe to cut off.
 *Example:* recovery sees a CRC mismatch on the last frame and truncates the
 file there.
 
+**Bad frame.** A frame that fails its length check or CRC, or is cut off before
+its 8-byte prefix. It may be a torn write. Compare a *corrupt* frame, which passed
+its CRC, so it was written intact but cannot be decoded.
+*Example:* a frame cut short by a crash is bad; a CRC-valid frame with
+`batch_count = 0` is corrupt.
+
+**Acknowledged write.** A group whose `Append` returned nil: its Sync succeeded,
+so it is durable. Recovery must always bring it back.
+*Example:* the crash loop's model keeps the list of acknowledged groups and fails
+if one is missing after any crash.
+
+**Outcome unknown.** The answer for a group whose write or Sync failed: it may or
+may not be on disk. After recovery it is present as one whole frame at its LSNs,
+or absent, never half there.
+*Example:* a Sync fails, the client hears "outcome unknown", and after a restart
+the group is either all there or gone.
+
+**Header-only segment.** A segment no longer than its 29-byte header: an
+unfinished creation, or what is left after its only frame was torn. Recovery
+deletes it and creates a new one, even if the header is valid, because it holds
+no data and may never have been synced.
+
 **Corruption (`ErrCorrupt`).** Damage that cannot be explained by a crash:
 a bad frame with a valid frame after it, a gap in LSNs, or a frame whose
 checksum is fine but whose content makes no sense. Klebase refuses to start
@@ -251,7 +277,7 @@ corruption.
 
 **Poisoned log.** After a failed write or sync, the log refuses all further
 writes until a restart, because the state of the disk is unknown.
-*Example:* clients get `UNAVAILABLE` ("outcome unknown"), never "aborted",
+*Example:* clients get `UNAVAILABLE` (see *Outcome unknown*), never "aborted",
 because the frame may in fact be on disk.
 
 **Timeline.** A number in each segment that increases when a replica is
