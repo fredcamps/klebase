@@ -1,0 +1,210 @@
+# Spec: internal/wal, the write-ahead log (M1)
+
+Status: draft · Milestone: M1 · Source: docs/MILESTONES.md "M1" (frame format,
+recovery, Append, segment file, "Done when"), docs/ARCHITECTURE.md Tier 4 (WAL)
+
+## Goal
+
+A log that never loses an acknowledged group: every group `Append` returned nil for
+is recovered byte for byte after any crash the `pkg/sim` model allows, and recovery
+tells a torn tail (truncate it) from corruption (refuse to start).
+
+## Scope
+
+In M1:
+- frames, the 29-byte segment header, and crash-safe segment creation
+- `Append`: one frame, one write and one Sync per group; a failure poisons the log
+- recovery: torn tail, resync scan, the header-only rule, the name check, the final
+  Sync, then replay
+- one segment only; the crash loop over `KLEBASE_SEEDS` seeds
+
+Not here: rotation, the 64 MiB cap and the in-place rewrite after a failed fsync
+(M3, known issue 22); SetHorizon (M3); retention and checkpoints (M3); group commit
+and LSN assignment (`internal/sequencer`, M2); preallocation (never).
+
+Needs from `pkg/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
+first, in the step that uses it):
+- `FS.List() ([]string, error)`: the names in the directory, sorted (step 4)
+- MemFS bit flips, R13 in that spec, not built yet (step 4)
+
+## Terms
+
+- **Frame**: `[ len u32 | crc u32 | body ]`, one per group; `len` counts the body.
+- **Bad frame**: a frame that fails the length check, the CRC, or is cut short (see
+  F4). A bad frame may be a torn write; a corrupt frame cannot be.
+- **Torn tail**: a bad frame in the last segment with no valid frame after it.
+- **Last LSN**: the LSN of the last batch of the last valid frame, or the segment's
+  `first_lsn − 1` if it has no frames.
+
+## Byte layout
+
+All integers are big-endian. CRCs are CRC-32C (Castagnoli, `crc32.MakeTable(
+crc32.Castagnoli)`).
+
+```
+header = [ magic u32 | fmt u8 | timeline u32 | segment_id u64 | first_lsn u64 | crc u32 ]
+         29 bytes; crc = crc32c(the first 25 bytes); magic = 0x4B4C4253 ("KLBS")
+frame  = [ len u32 | crc u32 | body ]
+         crc = crc32c(segment_id u64 ‖ len u32 ‖ body); body as in docs/specs/record.md
+name   = fmt.Sprintf("%08x-%016x.wal", timeline, first_lsn)   e.g. 00000001-0000000000000001.wal
+```
+
+## API (Go names are proposals)
+
+```go
+// Open recovers the log in fs, Syncs it, then calls replay once per recovered group
+// in LSN order. It creates the first segment if there is none.
+func Open(fs sim.FS, rnd sim.Rand, replay func(record.Group) error) (*Log, error)
+
+func (l *Log) Append(g record.Group) error // one frame, one write, one Sync
+func (l *Log) NextLSN() uint64             // last LSN + 1
+func (l *Log) Close() error
+```
+
+- `ErrCorrupt`: recovery found corruption; matches every corruption error, including
+  a wrapped `record.ErrCorrupt` (both match, `fmt.Errorf("...: %w: %w", ErrCorrupt,
+  err)`).
+- `ErrPoisoned`: a write or Sync failed; wraps the first such error.
+- `ErrBadLSN`: `Append` got a group whose `FirstLSN` is not `NextLSN()`.
+- A `Log` is not safe for concurrent use; the sequencer (M2) is its only writer.
+
+## Rules
+
+Frames
+- F1. A frame's `len` is from `record.MinBodyLen` to `record.MaxBodyLen` when written.
+  When read, `len` over `MaxBodyLen` or past the end of the file is a bad frame,
+  checked before any allocation.
+- F2. The CRC covers `segment_id ‖ len ‖ body`. Covering `len` makes a flipped length
+  fail the CRC; covering `segment_id` makes a frame left from another segment (an
+  old file's bytes, a frame copied in) fail it wherever it is found.
+- F3. A `len` below `MinBodyLen` is decided by the CRC alone: a bad frame if the CRC
+  fails, `ErrCorrupt` if it passes (it was written intact but cannot decode).
+- F4. A tail shorter than the 8-byte `len | crc` prefix is a bad frame.
+- F5. A frame whose CRC passes but whose body fails `record.DecodeGroup`, or whose
+  body fmt differs from its segment's fmt, is `ErrCorrupt`, never truncated.
+
+Segment header and creation
+- H1. A header is valid if its CRC passes, magic is `0x4B4C4253`, fmt is
+  `record.Fmt`, timeline ≥ 1 and first_lsn ≥ 1.
+- H2. Creation draws a `segment_id` from `rnd` (8 bytes, big-endian) and draws again
+  while `crc32c(segment_id ‖ 0x00000000) = 0`, so a zero-filled tail (len 0, crc 0)
+  always fails its CRC.
+- H3. Creation steps, in order: `Create(name)`, write the header, `Sync` the file,
+  `SyncDir`. Any error is returned; no frame is appended to the segment.
+- H4. The first segment is timeline 1, first_lsn 1.
+
+Append
+- A1. `Append` encodes with `record.AppendGroup` (an invalid or oversized group is
+  rejected before any allocation of the body and before any write; the log is not
+  poisoned), then writes the whole frame in one `Write` and calls `Sync` once.
+- A2. `Append` returns nil only after the Sync returns nil: an acknowledged group is
+  durable.
+- A3. A failed or short write, or a failed Sync, poisons the log: that `Append` and
+  every later one return `ErrPoisoned`, wrapping the first error. The outcome of the
+  failed group is unknown, never "aborted": after recovery it is present as one whole
+  frame at its LSNs, or absent.
+- A4. M1 never retries a failed Sync (fsyncgate: after a failed fsync, Linux may mark
+  the pages clean, so a retry can succeed and persist nothing).
+- A5. A group with `FirstLSN ≠ NextLSN()` returns `ErrBadLSN` and is not written.
+
+Recovery, in this order
+- R1. List the directory. Names not ending in `.wal` are ignored. A `.wal` name that
+  does not parse as `%08x-%016x.wal` is `ErrCorrupt`; in M1 so is a second `.wal`
+  file. No `.wal` file: create the first segment (H3, H4).
+- R2. Read the whole segment (M1: one `ReadAt` of its size; the M3 cap bounds it).
+- R3. Header: a file no longer than 29 bytes is an unfinished creation (handled in
+  R6). A longer file with an invalid header is `ErrCorrupt`.
+- R4. Frames: walk from offset 29. Each valid frame must decode (F5) and its
+  `first_lsn` must be the previous last LSN + 1 (the first frame: the header's
+  first_lsn); a gap is `ErrCorrupt`.
+- R5. At the first bad frame, at offset o, run the resync scan: every later offset p
+  is a candidate if `p + 8 ≤ size`, its `len ≤ MaxBodyLen` and `len ≤ size − p − 8`,
+  and the byte at `p + 8` equals the segment's fmt (this check is skipped when
+  `len = 0`, so the scan never reads past the frame or the end). Only candidates get
+  a CRC check. A candidate whose CRC passes means a valid frame after a bad one:
+  `ErrCorrupt`. No such candidate: the bad frame is a torn tail; truncate the file
+  to o.
+- R6. Header-only rule, after R5: a segment no longer than its header (valid header
+  or not, because its header or directory entry may never have been synced) is
+  removed, the directory is Synced, and a new segment is created (H3) with
+  first_lsn = last recovered LSN + 1 (M1: always 1, timeline 1).
+- R7. Name check, after R6: a segment whose name (timeline, first_lsn) disagrees with
+  its header is `ErrCorrupt`.
+- R8. Sync the segment before returning, truncated or not: a killed process leaves
+  unsynced bytes readable, so recovery must make what it read durable before
+  anything depends on it. A failed Sync returns the I/O error and replays nothing.
+- R9. Only after R8: call `replay` for each recovered group in LSN order; a replay
+  error is returned as is. On any error `Open` closes the file and replays nothing
+  after the error.
+- R10. Limit, documented, not a bug: a bit flip in the last synced frame looks
+  exactly like a torn tail and is truncated. No log that syncs once per commit can
+  tell them apart; the guarantee covers every other frame.
+
+## Acceptance criteria (one test each, written first)
+
+Step 1, frames (pure bytes)
+1. Frame round trip: a body framed with a segment_id parses back to the same body
+   and the next offset.
+2. Every single-bit flip in a frame (prefix and body) is a bad frame, by the length
+   check or the CRC (F1, F2).
+3. A frame CRC'd with another segment_id is a bad frame (F2).
+4. Tails of 1 to 7 bytes are bad frames (F4); a zero-filled tail fails its CRC (H2).
+5. A frame with `len` over `MaxBodyLen` is bad and its body is never allocated
+   (checked with `testing.AllocsPerRun`, F1).
+6. A CRC-valid frame with `len < MinBodyLen`, and one with batch_count = 0, are
+   `ErrCorrupt` when decoded (F3, F5).
+
+Step 2, header and creation (MemFS)
+7. Header round trip, and every single-bit flip in a header is detected (H1).
+8. A scripted Rand stub returning `0x000000002AA4D097` first (crc32c of it ‖ len 0 is
+   0) makes creation draw again; the header holds the second id (H2).
+9. Creation writes, Syncs the file, then the directory (checked through the fault
+   hook's op order); a failure at each step returns the error (H3).
+
+Step 3, Append (MemFS)
+10. Appended groups are readable after a clean reopen, in order (A1, A2).
+11. A failed write, a short write and a failed Sync each poison the log; later
+    Appends return `ErrPoisoned` wrapping the first error (A3).
+12. A wrong FirstLSN is `ErrBadLSN` and writes nothing; an invalid or oversized
+    group writes nothing and does not poison (A1, A5).
+
+Step 4, recovery (MemFS)
+13. A torn tail, including one persisted out of order, is truncated; a valid frame
+    after a bad one is `ErrCorrupt` (R5).
+14. A bit flip in any synced frame but the last is `ErrCorrupt`; in the last it is
+    truncated (R5, R10).
+15. A CRC-valid frame that fails to decode is `ErrCorrupt`, never truncated (F5).
+16. An LSN gap is `ErrCorrupt` (R4).
+17. A header-only segment (left by a crash or a failed Sync during creation) is
+    removed and a new one is created before the first Append; a short file with a
+    bad header too (R3, R6).
+18. A name that disagrees with its header, a malformed `.wal` name and a second
+    `.wal` file are each `ErrCorrupt` (R1, R7).
+19. After a process restart (no power loss), recovery Syncs before it returns; a
+    failed Sync there returns the error and replays nothing (R8, R9).
+
+Step 5, the crash loop (MemFS, `KLEBASE_SEEDS` seeds, 200 when unset)
+20. Per seed: random groups, random faults (failed or short write, failed Sync) and
+    a crash (power loss, or a restart when no Sync has failed since the last power
+    loss) at a random operation; recover and compare with a reference model.
+    Recovery never returns `ErrCorrupt` (no bit flips in the loop); it returns the
+    acknowledged groups plus at most one unacknowledged group, byte for byte, or an
+    injected I/O error, after which the loop crashes and recovers again. After each
+    successful recovery the model adopts a recovered unacknowledged group.
+
+Verification (mutation checks, run by hand, not committed)
+- Removing the Sync in `Append` makes test 20 fail.
+- Removing the Sync in recovery (R8) makes test 20 fail.
+
+## Decisions
+
+- W1 (decided 2026-12-27): `Open` takes a replay callback, called after the final
+  Sync, instead of returning a slice; callers apply groups directly.
+- W2 (decided 2026-12-27): the caller sets `FirstLSN` and `Append` checks it, so the
+  sequencer can answer "outcome unknown" with LSNs it already assigned.
+- W3 (decided 2026-12-27): fixed-width lowercase hex names, so sorting names sorts
+  segments (needed by M3 rotation).
+- W4 (decided 2026-12-27): M1 recovery reads the whole segment at once.
+- W5 (decided 2026-12-27): `ErrPoisoned` wraps the first I/O error.
+- W6 (decided 2026-12-27): the WAL needs `FS.List` and MemFS bit flips from
+  `pkg/sim`; each is added there, spec and test first, in step 4.
