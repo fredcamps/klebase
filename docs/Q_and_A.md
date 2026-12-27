@@ -252,7 +252,42 @@ way except the field under test. Some cases cannot be isolated: with
 it; that is defence in depth, and the test should say so.
 </details>
 
-### 22. Is Klebase block storage? (GLOSSARY.md › Storage and durability)
+### 22. Why does the WAL check a frame's len before its CRC? (M1, specs/wal.md › F1)
+<details><summary>Answer</summary>
+
+Because the CRC can only be computed over bytes you have, and len says how many
+bytes to take. A corrupt len of 4 GiB would make a reader allocate or read 4 GiB
+before the CRC could reject it: a crash or an out-of-memory kill on a damaged
+file. Checking `len ≤ MaxBodyLen` and `len ≤ bytes left` first is cheap and makes
+the CRC check bounded. It also means a frame over the limit is bad even if its CRC
+is correct, so the limit cannot be bypassed.
+</details>
+
+### 23. Why are "bad frame" and "corrupt frame" two different results? (M1, specs/wal.md › F3, F5, R5)
+<details><summary>Answer</summary>
+
+They lead to opposite actions. A bad frame (length or CRC failure) may be a torn
+write: the process died mid-append, the group was never acknowledged, so after a
+resync scan finds nothing valid later, recovery truncates it. A corrupt frame
+passed its CRC, so it was written intact and may have been acknowledged; it fails
+to decode only because of a bug or real damage, and truncating it could drop a
+committed group. So recovery refuses to start. Merging both into one error would
+force one policy: either losing acknowledged data or refusing to start after
+every ordinary crash.
+</details>
+
+### 24. If a flipped len already changes what the CRC covers, why put len inside the CRC? (M1, specs/wal.md › F2)
+<details><summary>Answer</summary>
+
+A changed len makes the CRC cover a different span, so it fails with probability
+1 − 2⁻³²: almost always, by luck. CRC-32C's guarantees (every single-bit error,
+every burst up to 32 bits) hold only for bytes inside its input. With len inside,
+a flipped length is caught always, not almost always. A test cannot show the
+difference without hunting a 1-in-4-billion collision, which is why the
+exhaustive bit-flip test passes either way and the reason is documented instead.
+</details>
+
+### 25. Is Klebase block storage? (GLOSSARY.md › Storage and durability)
 <details><summary>Answer</summary>
 
 No. It stores data in files (WAL segments and checkpoints) through a
@@ -265,7 +300,7 @@ FUSE or object storage, which has no `fsync` at all.
 
 ## Storage engine: access methods
 
-### 23. Why do length-prefixed keys break range scans? (M2, ARCHITECTURE.md › Key encoding)
+### 26. Why do length-prefixed keys break range scans? (M2, ARCHITECTURE.md › Key encoding)
 <details><summary>Answer</summary>
 
 Byte order then sorts by length first: "b" (length 1) sorts before "aa"
@@ -274,7 +309,7 @@ by the terminator `0x00 0x01`. Order is preserved and no key is a prefix of
 another key's encoding.
 </details>
 
-### 24. Why can a reader walk an old root without any lock? (M2)
+### 27. Why can a reader walk an old root without any lock? (M2)
 <details><summary>Answer</summary>
 
 Nodes are immutable. A write copies the path from leaf to root and publishes
@@ -283,7 +318,7 @@ once and walks a tree that can never change under it; Go's GC frees old
 nodes when no reader can reach them.
 </details>
 
-### 25. Why is `end_lsn` not stored? (M2)
+### 28. Why is `end_lsn` not stored? (M2)
 <details><summary>Answer</summary>
 
 Versions are stored newest first under `key ‖ ^begin_lsn`, so a version ends
@@ -292,7 +327,7 @@ old version on every update, which a copy-on-write tree makes expensive. A
 read at X is one seek: the first version with `begin_lsn ≤ X`.
 </details>
 
-### 26. Why does the space tag come after the store prefix? (M2)
+### 29. Why does the space tag come after the store prefix? (M2)
 <details><summary>Answer</summary>
 
 `db_id ‖ store_id ‖ space` keeps all of one store's data, primary records
@@ -301,7 +336,7 @@ sweeping a store is then one range, and a scan of one store never crosses
 into another.
 </details>
 
-### 27. Why is there no buffer manager? (M6, ARCHITECTURE.md › DBMS layers)
+### 30. Why is there no buffer manager? (M6, ARCHITECTURE.md › DBMS layers)
 <details><summary>Answer</summary>
 
 In Stage 1 the tree lives in memory; the disk holds only the log and
@@ -317,7 +352,7 @@ pinning of pages a writer is changing in place.
 
 ## Transactions and execution
 
-### 28. Is Klebase ACID? (README.md › ACID, in short)
+### 31. Is Klebase ACID? (README.md › ACID, in short)
 <details><summary>Answer</summary>
 
 ACID per batch, with snapshot isolation. Atomic: a batch lives whole inside
@@ -327,7 +362,7 @@ Durable: acknowledged only after fsync. SDK transactions are serializable
 for point reads (`Get`). One batch, and so one transaction, covers one store.
 </details>
 
-### 29. Two batches in the same group check the same key. What stops both committing? (M3)
+### 32. Two batches in the same group check the same key. What stops both committing? (M3)
 <details><summary>Answer</summary>
 
 The sequencer validates each batch against committed state ∪ the writes of
@@ -335,7 +370,7 @@ earlier batches in the same group (the group overlay). The second batch sees
 the first one's write, its condition fails, and it gets `ABORTED`.
 </details>
 
-### 30. How could a snapshot read see half of a batch, and how is that prevented? (M3)
+### 33. How could a snapshot read see half of a batch, and how is that prevented? (M3)
 <details><summary>Answer</summary>
 
 If the tree were published after each op, a reader could load a root that
@@ -344,7 +379,7 @@ publishes `{snapshot, lsn, gc_horizon}` with one atomic store, and
 `applied_lsn` moves only after the whole group.
 </details>
 
-### 31. Why must GC run inside the sequencer? (M3)
+### 34. Why must GC run inside the sequencer? (M3)
 <details><summary>Answer</summary>
 
 The sequencer is the only thing that changes the tree, so GC as a budgeted
@@ -353,7 +388,7 @@ change a read at any X ≥ the published `gc_horizon`; every replica runs it
 up to the horizon it received through `SetHorizon`.
 </details>
 
-### 32. Why are store ids never reused? (M3)
+### 35. Why are store ids never reused? (M3)
 <details><summary>Answer</summary>
 
 A dropped store's versions may still exist until the sweep removes them. A
@@ -361,7 +396,7 @@ new store with the same id would suddenly "see" those old versions. Ids
 come from a counter, so a new store always starts empty.
 </details>
 
-### 33. Why do SDK transactions need no Begin RPC, and what anomaly remains? (M4a)
+### 36. Why do SDK transactions need no Begin RPC, and what anomaly remains? (M4a)
 <details><summary>Answer</summary>
 
 Begin only fixes a `read_lsn`; reads use snapshots and writes are buffered
@@ -371,7 +406,7 @@ promotes are unaffected. Remaining anomaly: phantoms, because ranges read
 with Scan are not re-validated.
 </details>
 
-### 34. Why is there no lock manager? (ARCHITECTURE.md › DBMS layers)
+### 37. Why is there no lock manager? (ARCHITECTURE.md › DBMS layers)
 <details><summary>Answer</summary>
 
 One goroutine applies every write, readers use immutable snapshots, and
@@ -380,7 +415,7 @@ for a lock, so there are no deadlocks; the price is that conflicting
 transactions abort and retry instead of queueing.
 </details>
 
-### 35. Optimistic vs pessimistic concurrency control: why optimistic? (M3, ARCHITECTURE.md › Not built)
+### 38. Optimistic vs pessimistic concurrency control: why optimistic? (M3, ARCHITECTURE.md › Not built)
 <details><summary>Answer</summary>
 
 Pessimistic (two-phase locking): take a lock before reading or writing,
@@ -392,7 +427,7 @@ by a slow client would stall it for everyone, and snapshots already give
 readers a consistent view for free.
 </details>
 
-### 36. When does optimistic concurrency control perform badly? (M3)
+### 39. When does optimistic concurrency control perform badly? (M3)
 <details><summary>Answer</summary>
 
 Under high contention on the same keys. Every conflicting transaction does
@@ -402,7 +437,7 @@ instead. Mitigations: keep transactions short, retry with backoff, and turn
 a read-modify-write into one conditional Batch (compare-and-set).
 </details>
 
-### 37. What is backward validation, and which kind does Klebase use? (M4a)
+### 40. What is backward validation, and which kind does Klebase use? (M4a)
 <details><summary>Answer</summary>
 
 Backward validation checks a committing transaction against transactions
@@ -414,7 +449,7 @@ the group overlay. Nothing about running transactions is needed, so the
 server keeps no transaction state.
 </details>
 
-### 38. What is write skew, and does Klebase prevent it? (ARCHITECTURE.md › Tier 2)
+### 41. What is write skew, and does Klebase prevent it? (ARCHITECTURE.md › Tier 2)
 <details><summary>Answer</summary>
 
 Two transactions read overlapping data, write different keys, and together
@@ -423,7 +458,7 @@ snapshot isolation allows it. Klebase prevents it for keys read with `Get`,
 because those keys are checked at commit; it does not for ranges (phantoms).
 </details>
 
-### 39. How does `Insert` give key uniqueness? (M4a)
+### 42. How does `Insert` give key uniqueness? (M4a)
 <details><summary>Answer</summary>
 
 `Insert(k, v)` is `Put` plus the condition `must_not_exist(k)`. If the key
@@ -435,7 +470,7 @@ values (one account per email) need unique indexes, after M5.
 
 ## Query processing and transport
 
-### 40. Why is there no query optimizer? (ARCHITECTURE.md › DBMS layers)
+### 43. Why is there no query optimizer? (ARCHITECTURE.md › DBMS layers)
 <details><summary>Answer</summary>
 
 A key-value request is already a plan: a point or a range on one store's
@@ -444,7 +479,7 @@ validation, and name and permission resolution; routing belongs to the
 execution layer. SQL on top would be a separate layer.
 </details>
 
-### 41. Why Connect-RPC on one port, and why no built-in TLS? (M4a)
+### 44. Why Connect-RPC on one port, and why no built-in TLS? (M4a)
 <details><summary>Answer</summary>
 
 One port serves HTTP/1.1 and h2c (`http.Server.Protocols`, standard
@@ -454,7 +489,7 @@ server warns whenever it listens on a non-loopback address, because it
 cannot tell whether a proxy is in front of it.
 </details>
 
-### 42. What does a TLS-terminating proxy protect, and what does it leave open? (M4a)
+### 45. What does a TLS-terminating proxy protect, and what does it leave open? (M4a)
 <details><summary>Answer</summary>
 
 It protects traffic between client and proxy. The hop from proxy to node is
@@ -462,7 +497,7 @@ plain, so it must stay on loopback or a trusted network, and the proxy can
 read every token and value.
 </details>
 
-### 43. Why does `pkg/client` redirect only to addresses it was configured with? (M4a, issue 28)
+### 46. Why does `pkg/client` redirect only to addresses it was configured with? (M4a, issue 28)
 <details><summary>Answer</summary>
 
 A replica answers a write with the primary's address. If the SDK followed
@@ -474,7 +509,7 @@ the BFF would become an SSRF relay.
 
 ## Replication and operations
 
-### 44. What data can be lost on failover, and why? (M4a)
+### 47. What data can be lost on failover, and why? (M4a)
 <details><summary>Answer</summary>
 
 Writes the old primary acknowledged but had not yet shipped. Replication is
@@ -483,7 +518,7 @@ replica's. Synchronous replication would remove that window at the cost of
 latency and of availability when the replica is down.
 </details>
 
-### 45. Why can a dead replica take down a primary, and how is that prevented? (M4a)
+### 48. Why can a dead replica take down a primary, and how is that prevented? (M4a)
 <details><summary>Answer</summary>
 
 If the primary kept WAL until every replica acknowledged it, a dead replica
@@ -492,7 +527,7 @@ replica that falls behind gets `OUT_OF_RANGE` and re-seeds from a
 checkpoint.
 </details>
 
-### 46. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M4a)
+### 49. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M4a)
 <details><summary>Answer</summary>
 
 The empty primary bootstraps a new database. If the healthy replica
@@ -501,7 +536,7 @@ re-seeded automatically it would delete the only good copy. A random
 and waits for an operator's `--reseed` (known issue 23).
 </details>
 
-### 47. How does read-your-writes work across nodes? (M4a)
+### 50. How does read-your-writes work across nodes? (M4a)
 <details><summary>Answer</summary>
 
 A write returns a token (its LSN). The SDK sends `AT_LEAST(token)` with
@@ -510,7 +545,7 @@ else `DEADLINE_EXCEEDED`. After a promote, a token from another timeline is
 rejected, because an LSN alone does not prove a shared history (issue 9).
 </details>
 
-### 48. What is split brain, and how does Klebase avoid it? (DEPLOYMENT.md)
+### 51. What is split brain, and how does Klebase avoid it? (DEPLOYMENT.md)
 <details><summary>Answer</summary>
 
 Two nodes both accept writes with diverging histories, e.g. Kubernetes
@@ -520,7 +555,7 @@ serves nothing; a node that finds a different history on its peer refuses
 writes (known issue 18). Automatic failover needs consensus (Raft, M7).
 </details>
 
-### 49. Why is promote a restart, not an RPC? (ARCHITECTURE.md › Routing)
+### 52. Why is promote a restart, not an RPC? (ARCHITECTURE.md › Routing)
 <details><summary>Answer</summary>
 
 No token or bug can trigger it over the network, and the promoted node runs
@@ -531,7 +566,7 @@ normal startup recovery before it accepts writes, then starts a new timeline.
 
 ## Security
 
-### 50. How does the replica verify a session token it never issued? (M4b)
+### 53. How does the replica verify a session token it never issued? (M4b)
 <details><summary>Answer</summary>
 
 The token is `user_id ‖ token_epoch ‖ expiry ‖ HMAC`, signed with a key every
@@ -541,7 +576,7 @@ replicated write (`LogoutAll` bumps `token_epoch`), and a lagging replica
 sees it late (known issues 10 and 26).
 </details>
 
-### 51. Why does closing a session not revoke its token? (M4b)
+### 54. Why does closing a session not revoke its token? (M4b)
 <details><summary>Answer</summary>
 
 Stateless tokens cannot be revoked one at a time without a session table.
@@ -549,14 +584,14 @@ Stateless tokens cannot be revoked one at a time without a session table.
 (12 h). `LogoutAll` ends every token of the user by bumping `token_epoch`.
 </details>
 
-### 52. Why does Login time not reveal whether a user exists? (M4b)
+### 55. Why does Login time not reveal whether a user exists? (M4b)
 <details><summary>Answer</summary>
 
 Unknown users are checked against a dummy hash, so both cases spend the same
 PBKDF2 time, and both get the same `UNAUTHENTICATED` message.
 </details>
 
-### 53. Why PBKDF2 at 600,000 iterations, and why not Argon2id? (M4b)
+### 56. Why PBKDF2 at 600,000 iterations, and why not Argon2id? (M4b)
 <details><summary>Answer</summary>
 
 A slow hash makes guessing from a stolen hash expensive; 600k is OWASP's
@@ -565,7 +600,7 @@ Argon2id would add `golang.org/x/crypto`. A cap on concurrent hashes keeps
 Login from starving the node's CPU (known issue 29).
 </details>
 
-### 54. What does the BFF protect against XSS, and what can it not? (M5)
+### 57. What does the BFF protect against XSS, and what can it not? (M5)
 <details><summary>Answer</summary>
 
 The Klebase token stays in the BFF; the browser holds only an `HttpOnly`,
@@ -574,7 +609,7 @@ Injected script cannot steal the token, but it can still act inside the open
 session. No design removes XSS completely.
 </details>
 
-### 55. Why are secrets in files, never in flags? (M4a)
+### 58. Why are secrets in files, never in flags? (M4a)
 <details><summary>Answer</summary>
 
 Flags appear in `ps` output and shell history. Klebase reads secrets from
@@ -586,7 +621,7 @@ readable by group or others.
 
 ## Design trade-offs
 
-### 56. Why a single writer? (ARCHITECTURE.md › Design decisions)
+### 59. Why a single writer? (ARCHITECTURE.md › Design decisions)
 <details><summary>Answer</summary>
 
 One goroutine orders every write: no locks in the write path, one LSN
@@ -595,7 +630,7 @@ commit amortises fsync, so throughput is about group size ÷ fsync latency
 (batches per second), not limited by the number of writers.
 </details>
 
-### 57. Why copy-on-write instead of in-place updates? (M2)
+### 60. Why copy-on-write instead of in-place updates? (M2)
 <details><summary>Answer</summary>
 
 Readers get immutable snapshots for free: no read locks. Time travel needs no
@@ -604,7 +639,7 @@ current snapshot answers a read at any X ≥ gc_horizon; old roots are not kept.
 relying on GC (Stage 1) or a reader registry (Stage 2) to free old nodes.
 </details>
 
-### 58. Why users and grants inside the database? (ARCHITECTURE.md › Design decision 9)
+### 61. Why users and grants inside the database? (ARCHITECTURE.md › Design decision 9)
 <details><summary>Answer</summary>
 
 They get MVCC, replication and recovery for free, and one set of rules
@@ -612,7 +647,7 @@ covers Go programs and the browser. The cost: auth state on a lagging
 replica is stale, so it refuses user authentication past a lag limit.
 </details>
 
-### 59. Why can't the live WAL go to object storage? (M8, ARCHITECTURE.md › Tier 4)
+### 62. Why can't the live WAL go to object storage? (M8, ARCHITECTURE.md › Tier 4)
 <details><summary>Answer</summary>
 
 The WAL needs small appends and `fsync` before every acknowledgement. Object
@@ -621,7 +656,7 @@ cost tens of milliseconds and many requests. So the live WAL stays on block
 storage, and only finished segments and checkpoints are archived (M8).
 </details>
 
-### 60. What is the recovery point objective with the archive, and what sets it? (M8)
+### 63. What is the recovery point objective with the archive, and what sets it? (M8)
 <details><summary>Answer</summary>
 
 The recovery point objective (RPO) is how much committed data a restore can
@@ -632,7 +667,7 @@ time-based rotation (close a segment after N seconds) would bound the RPO
 by time. The replica, if alive, still holds the newer frames.
 </details>
 
-### 61. What does `O_DIRECT` remove, and what must the database then do itself? (M9)
+### 64. What does `O_DIRECT` remove, and what must the database then do itself? (M9)
 <details><summary>Answer</summary>
 
 It removes the OS page cache from the path: no double caching and no
@@ -643,7 +678,7 @@ durable; a flush is still needed for the drive's cache. Linux and FreeBSD
 have it; macOS does not (it has `F_NOCACHE` instead).
 </details>
 
-### 62. Why does the WAL stay a file in M9? (M9)
+### 65. Why does the WAL stay a file in M9? (M9)
 <details><summary>Answer</summary>
 
 The WAL is small sequential appends with an fsync per group, which the
@@ -655,7 +690,7 @@ it gains little, and moving it would mean rebuilding
 the most tested part of the system.
 </details>
 
-### 63. What would you build next, and why? (MILESTONES.md › Stretch)
+### 66. What would you build next, and why? (MILESTONES.md › Stretch)
 <details><summary>Answer</summary>
 
 The on-disk copy-on-write tree (M6), to remove the memory limit, then Raft
