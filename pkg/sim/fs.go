@@ -1,0 +1,34 @@
+package sim
+
+import (
+	"errors"
+	"io"
+)
+
+// File is an open file in an FS. Write appends at the end of the file.
+type File interface {
+	io.Writer
+	io.ReaderAt
+	io.Closer
+
+	// Sync makes every byte written so far durable. After an error the bytes stay
+	// readable but are not durable; the caller must treat its log as poisoned.
+	Sync() error
+
+	// Size returns the file size as reads see it, synced or not.
+	Size() (int64, error)
+}
+
+// FS is a flat filesystem: names are plain file names in one directory (spec D3).
+type FS interface {
+	// Create creates a new, empty file. It fails with fs.ErrExist if name exists,
+	// so an existing WAL segment is never silently truncated.
+	Create(name string) (File, error)
+
+	// Open opens an existing file. It fails with fs.ErrNotExist if name is missing.
+	Open(name string) (File, error)
+}
+
+// ErrCrashed is returned by every method of a File that was open when its FS lost
+// power or restarted (spec R17).
+var ErrCrashed = errors.New("sim: file handle predates a crash")

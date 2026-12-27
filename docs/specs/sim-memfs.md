@@ -34,6 +34,13 @@ the OSFS behaviour suite (deferred, K4).
 
 FS
 - Create, open, remove a file by name; list a directory.
+- Create fails with `fs.ErrExist` if the name exists: unlike `os.Create`, it never
+  truncates, so an existing WAL segment is never silently emptied.
+- Open fails with `fs.ErrNotExist` if the name is missing.
+- A name that is empty or contains `/` fails with `fs.ErrInvalid` (flat names, D3).
+- Errors wrap the `io/fs` sentinels in `*fs.PathError`, so callers use `errors.Is`
+  the same way for OSFS and MemFS; a handle that predates a crash fails with
+  `ErrCrashed`, a closed one with `fs.ErrClosed`.
 - `SyncDir(dir)`: makes earlier create and remove in `dir` durable. OSFS opens the
   directory and calls Sync on it.
 
