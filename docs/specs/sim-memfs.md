@@ -44,7 +44,8 @@ FS
 - Open fails with `fs.ErrNotExist` if the name is missing.
 - Remove fails with `fs.ErrNotExist` if the name is missing. As with POSIX unlink,
   it removes only the name: an open handle keeps working until a crash.
-- A name that is empty or contains `/` fails with `fs.ErrInvalid` (flat names, D3).
+- A name that is empty, `.`, `..` or contains `/` fails with `fs.ErrInvalid` (flat
+  names, D3), so a name never leaves the root directory.
 - Errors wrap the `io/fs` sentinels in `*fs.PathError`, so callers use `errors.Is`
   the same way for OSFS and MemFS; a handle that predates a crash fails with
   `ErrCrashed`, a closed one with `fs.ErrClosed`.
@@ -162,10 +163,10 @@ Faults (D2: a callback)
     every crash. Among 100 other seeds, at least one gives different bytes, which
     proves the seed is used at all (R14).
 11. Errors: no method panics. Every File method after Close, a second Close included,
-    returns `fs.ErrClosed`; an empty name or one with `/` returns `fs.ErrInvalid`;
-    Create of an existing name `fs.ErrExist`; Open or Remove of a missing name
-    `fs.ErrNotExist`; a negative ReadAt offset or Truncate size `fs.ErrInvalid`;
-    ReadAt at or past the end returns 0 bytes and `io.EOF`.
+    returns `fs.ErrClosed`; an empty name, `.`, `..` or one with `/` returns
+    `fs.ErrInvalid`; Create of an existing name `fs.ErrExist`; Open or Remove of a
+    missing name `fs.ErrNotExist`; a negative ReadAt offset or Truncate size
+    `fs.ErrInvalid`; ReadAt at or past the end returns 0 bytes and `io.EOF`.
 12. Torn sector: over many seeds, a garbled page is seen with new sectors followed by
     zero sectors (R2).
 13. Stale handle: a write or read on a File opened before a crash returns an error

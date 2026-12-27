@@ -105,6 +105,12 @@ func TestOSFSErrorContracts(t *testing.T) {
 		{"create with slash", func(t *testing.T) error { _, err := empty(t).Create("a/b"); return err }, iofs.ErrInvalid},
 		{"open with slash", func(t *testing.T) error { _, err := empty(t).Open("a/b"); return err }, iofs.ErrInvalid},
 		{"remove with slash", func(t *testing.T) error { return empty(t).Remove("a/b") }, iofs.ErrInvalid},
+		{"create .", func(t *testing.T) error { _, err := empty(t).Create("."); return err }, iofs.ErrInvalid},
+		{"open .", func(t *testing.T) error { _, err := empty(t).Open("."); return err }, iofs.ErrInvalid},
+		{"remove .", func(t *testing.T) error { return empty(t).Remove(".") }, iofs.ErrInvalid},
+		{"create ..", func(t *testing.T) error { _, err := empty(t).Create(".."); return err }, iofs.ErrInvalid},
+		{"open ..", func(t *testing.T) error { _, err := empty(t).Open(".."); return err }, iofs.ErrInvalid},
+		{"remove ..", func(t *testing.T) error { return empty(t).Remove("..") }, iofs.ErrInvalid},
 		{"write after close", func(t *testing.T) error {
 			_, f := open(t)
 			if err := f.Close(); err != nil {

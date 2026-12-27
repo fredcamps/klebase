@@ -273,9 +273,10 @@ func (m *MemFS) handle(name string, f *memFile) *memHandle {
 	return &memHandle{fs: m, f: f, name: name, gen: m.gen}
 }
 
-// checkName rejects names that are not a single flat file name.
+// checkName rejects names that are not a single flat file name: empty, "." or "..",
+// or containing a slash. OSFS joins names to its root, so a name must never leave it.
 func checkName(op, name string) error {
-	if name == "" || strings.Contains(name, "/") {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
 	}
 	return nil
