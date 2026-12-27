@@ -32,8 +32,13 @@ type FS interface {
 	// Open opens an existing file. It fails with fs.ErrNotExist if name is missing.
 	Open(name string) (File, error)
 
-	// SyncDir makes every earlier Create durable. Syncing a file's data does not make
-	// its name durable: a new file can vanish in a power loss until SyncDir.
+	// Remove removes name. It fails with fs.ErrNotExist if name is missing. As with
+	// POSIX unlink it removes only the name: an open File keeps working.
+	Remove(name string) error
+
+	// SyncDir makes every earlier Create and Remove durable. Syncing a file's data
+	// does not make its name durable: a new file can vanish, and a removed one come
+	// back, in a power loss until SyncDir.
 	SyncDir() error
 }
 

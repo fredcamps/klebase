@@ -90,8 +90,23 @@ func (m *MemFS) Open(name string) (File, error) {
 	return m.handle(name, f), nil
 }
 
-// SyncDir makes every earlier Create durable: the names as they are now survive a
-// power loss (spec R6).
+// Remove removes name; an open handle keeps working, as with POSIX unlink. The
+// removal is not durable until SyncDir (spec R6).
+func (m *MemFS) Remove(name string) error {
+	if err := checkName("remove", name); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.files[name]; !ok {
+		return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrNotExist}
+	}
+	delete(m.files, name)
+	return nil
+}
+
+// SyncDir makes every earlier Create and Remove durable: the names as they are now
+// survive a power loss (spec R6).
 func (m *MemFS) SyncDir() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -99,24 +114,54 @@ func (m *MemFS) SyncDir() error {
 	return nil
 }
 
-// PowerLoss simulates the machine losing power: every open handle dies, a name
-// created since the last SyncDir is kept or lost (R6), and each kept file loses its
-// unsynced bytes page by page (R1-R4). What is left becomes durable (R5a). Files are
-// visited in name order, never map order, so a seed always draws the same choices;
-// per name the draw order is: kept or lost (only if not durable), then its bytes.
+// PowerLoss simulates the machine losing power: every open handle dies, each name
+// changed since the last SyncDir ends up as one of its allowed outcomes (R6, R7),
+// and each surviving file loses its unsynced bytes page by page (R1-R4). What is
+// left becomes durable (R5a). Names are visited in sorted order, never map order, so
+// a seed always draws the same choices; per name the draw order is: its entry (only
+// if not durable), then its bytes.
 func (m *MemFS) PowerLoss() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gen++
-	for _, name := range slices.Sorted(maps.Keys(m.files)) {
-		f := m.files[name]
-		if m.durableDir[name] != f && m.rng.IntN(2) == 0 {
-			delete(m.files, name) // the directory entry never reached the disk
-			continue
+	names := slices.Sorted(maps.Keys(m.files))
+	for name := range m.durableDir {
+		if _, ok := m.files[name]; !ok {
+			names = append(names, name)
 		}
-		f.loseUnsynced(m.rng)
 	}
-	m.durableDir = maps.Clone(m.files)
+	slices.Sort(names)
+	after := make(map[string]*memFile, len(names))
+	for _, name := range names {
+		if f := m.entryAfterCrash(m.files[name], m.durableDir[name]); f != nil {
+			f.loseUnsynced(m.rng)
+			after[name] = f
+		}
+	}
+	m.files = after
+	m.durableDir = maps.Clone(after)
+}
+
+// entryAfterCrash returns the file a name points to after a power loss, or nil if
+// the name is gone; cur is the entry as reads see it and old the durable one (nil
+// when missing). The caller holds m.mu.
+func (m *MemFS) entryAfterCrash(cur, old *memFile) *memFile {
+	switch {
+	case cur == old: // durable, or (both nil) cannot happen
+		return cur
+	case old == nil: // created since SyncDir: kept or lost (R6)
+		if m.rng.IntN(2) == 0 {
+			return nil
+		}
+		return cur
+	case cur == nil: // removed since SyncDir: comes back or stays gone (R6)
+		if m.rng.IntN(2) == 0 {
+			return old
+		}
+		return nil
+	default: // replaced since SyncDir: old file, new file or no entry (R7)
+		return [...]*memFile{old, cur, nil}[m.rng.IntN(3)]
+	}
 }
 
 // loseUnsynced applies a power loss to one file. The exact prefix P = min(L, S) stays

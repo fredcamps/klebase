@@ -481,3 +481,116 @@ func TestMemFSCreateSurvivesOnlyAfterSyncDir(t *testing.T) {
 			present, absent, n)
 	}
 }
+
+// Spec test 6 (R7): a Remove then a Create of the same name before SyncDir leaves,
+// after a power loss, the old file, the new file or no entry, never a mix; across
+// seeds all three are seen.
+func TestMemFSRemoveThenCreateLeavesOldNewOrNone(t *testing.T) {
+	old, fresh := []byte("old-bytes"), []byte("new-bytes")
+	n := seedCount(t)
+	seen := map[string]int{}
+
+	for seed := range uint64(n) {
+		fs := sim.NewMemFS(seed)
+		f := create(t, fs, "wal")
+		writeAll(t, f, old)
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		if err := fs.Remove("wal"); err != nil {
+			t.Fatalf("seed %d: remove: %v", seed, err)
+		}
+		g, err := fs.Create("wal")
+		if err != nil {
+			t.Fatalf("seed %d: create again: %v", seed, err)
+		}
+		writeAll(t, g, fresh)
+		if err := g.Sync(); err != nil {
+			t.Fatalf("seed %d: sync new file: %v", seed, err)
+		}
+
+		fs.PowerLoss()
+
+		_, err = fs.Open("wal")
+		switch {
+		case errors.Is(err, iofs.ErrNotExist):
+			seen["none"]++
+		case err != nil:
+			t.Fatalf("seed %d: open: %v", seed, err)
+		default:
+			switch got := readAll(t, fs, "wal"); {
+			case bytes.Equal(got, old):
+				seen["old"]++
+			case bytes.Equal(got, fresh):
+				seen["new"]++
+			default:
+				t.Fatalf("seed %d: mixed content %q", seed, got)
+			}
+		}
+	}
+
+	for _, outcome := range []string{"old", "new", "none"} {
+		if seen[outcome] == 0 {
+			t.Errorf("outcome %q never seen over %d seeds (seen: %v)", outcome, n, seen)
+		}
+	}
+}
+
+// Spec R6 (remove half): without SyncDir a removed file may come back with its old
+// bytes after a power loss; with SyncDir it is always gone.
+func TestMemFSRemoveSurvivesOnlyAfterSyncDir(t *testing.T) {
+	old := []byte("old-bytes")
+	n := seedCount(t)
+	back, gone := 0, 0
+
+	for seed := range uint64(n) {
+		for _, syncDir := range []bool{false, true} {
+			fs := sim.NewMemFS(seed)
+			f := create(t, fs, "wal")
+			writeAll(t, f, old)
+			if err := f.Sync(); err != nil {
+				t.Fatalf("seed %d: sync: %v", seed, err)
+			}
+			if err := fs.Remove("wal"); err != nil {
+				t.Fatalf("seed %d: remove: %v", seed, err)
+			}
+			if syncDir {
+				if err := fs.SyncDir(); err != nil {
+					t.Fatalf("seed %d: sync dir: %v", seed, err)
+				}
+			}
+
+			fs.PowerLoss()
+
+			_, err := fs.Open("wal")
+			switch {
+			case err == nil:
+				if syncDir {
+					t.Fatalf("seed %d: removed file came back after SyncDir", seed)
+				}
+				if got := readAll(t, fs, "wal"); !bytes.Equal(got, old) {
+					t.Fatalf("seed %d: file came back with %q, want %q", seed, got, old)
+				}
+				back++
+			case errors.Is(err, iofs.ErrNotExist):
+				if !syncDir {
+					gone++
+				}
+			default:
+				t.Fatalf("seed %d: open: %v", seed, err)
+			}
+		}
+	}
+	if back == 0 || gone == 0 {
+		t.Errorf("without SyncDir: back %d, gone %d over %d seeds; want both > 0",
+			back, gone, n)
+	}
+}
+
+// Remove of a missing name fails with fs.ErrNotExist.
+func TestMemFSRemoveMissingFails(t *testing.T) {
+	fs := sim.NewMemFS(1)
+	if err := fs.Remove("wal"); !errors.Is(err, iofs.ErrNotExist) {
+		t.Fatalf("remove missing: err = %v, want fs.ErrNotExist", err)
+	}
+}
