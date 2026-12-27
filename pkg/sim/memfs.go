@@ -10,8 +10,12 @@ import (
 	"sync"
 )
 
-// pageSize is the unit in which unsynced bytes survive or are lost (spec R2).
-const pageSize = 4096
+// pageSize is the unit in which unsynced bytes survive or are lost, and sectorSize
+// the unit in which a garbled page is torn (spec R2, D4).
+const (
+	pageSize   = 4096
+	sectorSize = 512
+)
 
 // MemFS is an in-memory FS that simulates power loss. Every method is safe for
 // concurrent use. Crash methods live on MemFS, not on FS, so code that holds an FS
@@ -97,9 +101,9 @@ func (m *MemFS) PowerLoss() {
 
 // loseUnsynced applies a power loss to one file. Bytes [0, S) stay exactly (R1).
 // The new size is drawn in [S, W] (R4); then each page touching [S, size) survives,
-// vanishes (reads as zeros) or is garbled with random bytes (R2). On the page shared
+// vanishes (reads as zeros) or is garbled, torn per sector (R2). On the page shared
 // with synced bytes only the bytes from S on are touched (R3). Draw order: size,
-// then one outcome per page in file order, then the garbled page's bytes.
+// then for each page in file order its outcome, and if garbled its sectors' draws.
 func (f *memFile) loseUnsynced(rng *rand.Rand) {
 	s, w := f.synced, len(f.data)
 	if s == w {
@@ -115,12 +119,29 @@ func (f *memFile) loseUnsynced(rng *rand.Rand) {
 			copy(out[lo:hi], f.data[lo:hi])
 		case 1: // vanished: out is already zero
 		case 2: // garbled
-			for i := lo; i < hi; i++ {
+			tearSectors(out, f.data, lo, hi, rng)
+		}
+	}
+	f.data = out
+}
+
+// tearSectors garbles out[lo:hi] sector by sector: each sector holds its new bytes
+// from data, stays zero, or gets random bytes (spec D4). Sectors are aligned to file
+// offsets, so a sector that starts before lo is torn only from lo on. Draw order:
+// per sector in file order its outcome, then its random bytes if any.
+func tearSectors(out, data []byte, lo, hi int, rng *rand.Rand) {
+	for start := lo - lo%sectorSize; start < hi; start += sectorSize {
+		a, b := max(start, lo), min(start+sectorSize, hi)
+		switch rng.IntN(3) {
+		case 0: // the new bytes reached the disk
+			copy(out[a:b], data[a:b])
+		case 1: // the sector never reached the disk: out is already zero
+		case 2: // the drive returned garbage
+			for i := a; i < b; i++ {
 				out[i] = byte(rng.Uint32())
 			}
 		}
 	}
-	f.data = out
 }
 
 // handle returns a new handle at the current generation. The caller holds m.mu.

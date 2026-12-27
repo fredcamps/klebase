@@ -224,3 +224,68 @@ func classify(got, want []byte, start, end int) string {
 		return "garbled"
 	}
 }
+
+// Spec test 12 (R2, D4): a garbled page is torn per 512-byte sector, so across all
+// seeds some page inside the file holds a new sector directly followed by a zero
+// sector: the start of a frame reached the disk and the rest did not (Q15).
+func TestMemFSPowerLossTearsPagesPerSector(t *testing.T) {
+	const page, sector = 4096, 512
+	const synced, unsynced = page, 8
+	data := pattern(synced + unsynced*page)
+	n := seedCount(t)
+	torn := 0
+
+	for seed := range uint64(n) {
+		fs := sim.NewMemFS(seed)
+		f, err := fs.Create("wal")
+		if err != nil {
+			t.Fatalf("seed %d: create: %v", seed, err)
+		}
+		writeAll(t, f, data[:synced])
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		writeAll(t, f, data[synced:])
+
+		fs.PowerLoss()
+
+		g, err := fs.Open("wal")
+		if err != nil {
+			t.Fatalf("seed %d: open after power loss: %v", seed, err)
+		}
+		size, err := g.Size()
+		if err != nil {
+			t.Fatalf("seed %d: size: %v", seed, err)
+		}
+		got := make([]byte, size)
+		if _, err := g.ReadAt(got, 0); err != nil {
+			t.Fatalf("seed %d: read: %v", seed, err)
+		}
+		for p := 1; p <= unsynced; p++ {
+			start, end := p*page, (p+1)*page
+			if end > len(got) {
+				break // only whole pages inside the file
+			}
+			if newThenZero(got[start:end], data[start:end], sector) {
+				torn++
+			}
+		}
+	}
+
+	if torn == 0 {
+		t.Errorf("no page with a new sector followed by a zero sector over %d seeds", n)
+	}
+}
+
+// newThenZero reports whether some sector of page equals the written bytes and the
+// sector right after it reads as all zeros.
+func newThenZero(page, want []byte, sector int) bool {
+	for i := 0; i+2*sector <= len(page); i += sector {
+		next := page[i+sector : i+2*sector]
+		if bytes.Equal(page[i:i+sector], want[i:i+sector]) &&
+			bytes.Count(next, []byte{0}) == sector {
+			return true
+		}
+	}
+	return false
+}
