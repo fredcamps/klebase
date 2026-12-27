@@ -102,6 +102,8 @@ Faults
    garbled (R2's sector mix). Across all seeds and pages together, each of the three
    outcomes is seen at least once (1,600 samples at 200 seeds) (R2).
 3. Zeros: a size larger than the persisted bytes reads as zeros in the gap (R4).
+   Covered by test 2, which counts a page inside the file that reads as zeros
+   ("zeroed") separately from a page past the end ("vanished").
 4. Truncate revert: truncate without Sync, power loss; over many seeds both the old and
    the new size are seen (R5).
 5. Directory: create without SyncDir, power loss; both "present" and "absent" are seen;

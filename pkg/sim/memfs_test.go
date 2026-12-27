@@ -155,9 +155,10 @@ func TestMemFSPowerLossKillsStaleHandles(t *testing.T) {
 	}
 }
 
-// Spec test 2 (R2): one synced page, then 8 unsynced pages. After a power loss each
-// unsynced page is survived, vanished or garbled; across all seeds and pages each
-// outcome is seen at least once, so MemFS cannot be "too kind" (Q12).
+// Spec tests 2 and 3 (R2, R4): one synced page, then 8 unsynced pages. After a power
+// loss each unsynced page is survived, vanished (past the end), zeroed (inside the
+// file but read as zeros) or garbled; across all seeds and pages each outcome is
+// seen at least once, so MemFS cannot be "too kind" (Q12).
 func TestMemFSPowerLossUnsyncedPageOutcomes(t *testing.T) {
 	const page = 4096
 	const synced, unsynced = page, 8
@@ -199,7 +200,7 @@ func TestMemFSPowerLossUnsyncedPageOutcomes(t *testing.T) {
 		}
 	}
 
-	for _, outcome := range []string{"survived", "vanished", "garbled"} {
+	for _, outcome := range []string{"survived", "vanished", "zeroed", "garbled"} {
 		if seen[outcome] == 0 {
 			t.Errorf("outcome %q never seen in %d pages over %d seeds (seen: %v)",
 				outcome, n*unsynced, n, seen)
@@ -219,7 +220,7 @@ func classify(got, want []byte, start, end int) string {
 	case bytes.Equal(in, want[start:end]):
 		return "survived"
 	case bytes.Count(in, []byte{0}) == len(in):
-		return "vanished" // inside the file but read as zeros (R4)
+		return "zeroed" // inside the file but read as zeros (R4, spec test 3)
 	default:
 		return "garbled"
 	}
