@@ -83,7 +83,11 @@ func TestOSFSErrorContracts(t *testing.T) {
 		fsys, _ := newOSFS(t)
 		f := create(t, fsys, "wal")
 		writeAll(t, f, []byte("abc"))
-		t.Cleanup(func() { _ = f.Close() })
+		t.Cleanup(func() {
+			if err := f.Close(); err != nil && !errors.Is(err, iofs.ErrClosed) {
+				t.Errorf("close: %v", err)
+			}
+		})
 		return fsys, f
 	}
 	empty := func(t *testing.T) *sim.OSFS {

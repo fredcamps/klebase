@@ -180,7 +180,7 @@ func readAll(f sim.File) ([]byte, error) {
 		return nil, fmt.Errorf("size: %w", err)
 	}
 	buf := make([]byte, size)
-	if n, err := f.ReadAt(buf, 0); err != nil && !(errors.Is(err, io.EOF) && n == len(buf)) {
+	if n, err := f.ReadAt(buf, 0); err != nil && (!errors.Is(err, io.EOF) || n != len(buf)) {
 		return nil, fmt.Errorf("read: %w", err)
 	}
 	return buf, nil

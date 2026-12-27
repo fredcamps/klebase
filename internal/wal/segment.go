@@ -78,7 +78,7 @@ func parseSegmentName(name string) (timeline uint32, firstLSN uint64, ok bool) {
 		return 0, 0, false
 	}
 	for i, c := range name[:25] {
-		if i != 8 && !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+		if i != 8 && !isLowerHex(c) {
 			return 0, 0, false
 		}
 	}
@@ -89,6 +89,9 @@ func parseSegmentName(name string) (timeline uint32, firstLSN uint64, ok bool) {
 	}
 	return uint32(t), l, true
 }
+
+// isLowerHex reports whether c is 0-9 or a-f.
+func isLowerHex(c rune) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' }
 
 // drawSegmentID reads an 8-byte id from rnd, drawing again while a zero-length
 // frame's CRC under that id is 0: then a zero-filled tail (len 0, crc 0) always
