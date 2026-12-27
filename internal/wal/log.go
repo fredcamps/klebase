@@ -1,6 +1,7 @@
 package wal
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -33,8 +34,8 @@ type Log struct {
 // in LSN order (spec R1-R9). With no segment it creates the first one (H4). An
 // error from replay is returned as is, and no Log is returned on any error.
 //
-// Step 3 handles a clean log only: a bad frame, a short or header-only segment, or
-// more than one segment is ErrCorrupt until step 4 adds the recovery rules.
+// Until step 4b, a short or header-only segment, or more than one segment, is
+// ErrCorrupt.
 func Open(fs sim.FS, rnd sim.Rand, replay func(record.Group) error) (*Log, error) {
 	names, err := fs.List()
 	if err != nil {
@@ -93,7 +94,14 @@ func recoverSegment(f sim.File) (*Log, []record.Group, error) {
 	for off := headerLen; off < len(buf); {
 		body, end, ok := readFrame(buf, off, h.segID)
 		if !ok {
-			return nil, nil, fmt.Errorf("bad frame at offset %d (until step 4): %w", off, ErrCorrupt)
+			if p, found := validFrameAfter(buf, off+1, h); found {
+				return nil, nil, fmt.Errorf("valid frame at offset %d after a bad frame at %d: %w",
+					p, off, ErrCorrupt)
+			}
+			if err := f.Truncate(int64(off)); err != nil { // a torn tail (R5)
+				return nil, nil, fmt.Errorf("truncate torn tail at %d: %w", off, err)
+			}
+			break
 		}
 		g, err := decodeFrame(body, h.fmt)
 		if err != nil {
@@ -111,6 +119,27 @@ func recoverSegment(f sim.File) (*Log, []record.Group, error) {
 		return nil, nil, fmt.Errorf("sync: %w", err)
 	}
 	return &Log{f: f, h: h, next: next}, groups, nil
+}
+
+// validFrameAfter is the resync scan (spec R5): it looks for a valid frame at any
+// offset from start on. An offset is a candidate only if its len fits in the
+// limit and in the bytes left and, unless len = 0, the byte after the prefix is
+// the segment's fmt; only candidates get a CRC check. The segment_id in the CRC
+// means bytes from another segment never pass.
+func validFrameAfter(buf []byte, start int, h header) (int, bool) {
+	for p := start; len(buf)-p >= frameHeaderLen; p++ {
+		n := binary.BigEndian.Uint32(buf[p:])
+		if n > record.MaxBodyLen || int(n) > len(buf)-p-frameHeaderLen {
+			continue
+		}
+		if n > 0 && buf[p+frameHeaderLen] != h.fmt {
+			continue
+		}
+		if _, _, ok := readFrame(buf, p, h.segID); ok {
+			return p, true
+		}
+	}
+	return 0, false
 }
 
 // readAll reads the whole file with one ReadAt (spec W4).

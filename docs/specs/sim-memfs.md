@@ -133,7 +133,9 @@ Faults (D2: a callback)
 - R11. A Sync can fail: it returns the error, and D and L stay unchanged; the bytes
   stay readable but are not durable.
 - R12. A crash (power loss or restart) can be injected before or after any operation.
-- R13. A bit flip can be injected in a chosen byte range (WAL, segment header).
+- R13. Deferred to M2 (fuzzing), decided 2026-12-27: bit flips in MemFS. M1 tests
+  flip bytes through the FS API instead (read, Remove, Create, write, Sync,
+  SyncDir), and the M1 crash loop has no bit flips.
 - R14. All choices come from the seeded Rand: the same seed and the same operations
   give the same bytes after every crash.
 
