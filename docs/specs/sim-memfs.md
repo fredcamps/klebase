@@ -23,9 +23,14 @@ the OSFS behaviour suite (deferred, K4).
 ## Terms
 
 - Written size W: the file size as reads see it now.
-- Synced size S: the file size at the last successful `File.Sync`. S ≤ W.
+- Synced size S: the file size at the last successful `File.Sync`.
+- Durable image D: the file's bytes as of the last successful Sync; S = |D|.
+- Low size L: the smallest size the file had since the last Sync (Truncate lowers
+  it); without a Truncate, L = S.
+- Exact prefix P = min(L, S): bytes unchanged since the last Sync, because writes
+  only append.
 - Page: an aligned 4 KiB range of a file. Page p covers `[p·4096, (p+1)·4096)`.
-- Shared page: the page holding byte S−1 when S is not a multiple of 4096.
+- Shared page: the page holding byte P−1 when P is not a multiple of 4096.
 - Sector: an aligned 512-byte range inside a page.
 - Power loss: the simulated machine loses power; unsynced state may be lost.
 - Process restart: the simulated process is killed (kill -9); the "kernel" survives.
@@ -45,7 +50,8 @@ FS
   directory and calls Sync on it.
 
 File
-- Write (append at the current end), ReadAt, Truncate, Size, Sync, Close.
+- Write (append at the current end), ReadAt, Truncate (shrink only), Size, Sync,
+  Close.
 - Sync on OSFS: `F_FULLFSYNC` on macOS, `fsync` on Linux; never `fdatasync`.
 
 Rand
@@ -60,14 +66,19 @@ Normal operation
 - Reads see every successful write at once (W), whether synced or not.
 
 Power loss
-- R1. Bytes `[0, S)` survive exactly.
-- R2. Each page covering `[S, W)` independently survives, vanishes or is garbled,
-  in any order; a garbled page is torn per sector: each sector holds its new bytes,
-  zeros or seeded random bytes.
-- R3. On the shared page only bytes at or past S may vanish or be garbled.
-- R4. After the crash the size is anywhere in `[S, W]`; unpersisted pages inside it
-  read as zeros.
-- R5. An unsynced Truncate may revert: the old bytes can reappear.
+- R1. Bytes `[0, P)` survive exactly.
+- R2. Each page past P independently holds its new bytes, its old bytes (from D, or
+  zeros past its end) or is garbled, in any order; a garbled page is torn per
+  sector: each sector holds its new bytes, its old bytes (zeros past the end of D)
+  or seeded random bytes.
+- R3. On the shared page only bytes at or past P may change.
+- R4. After the crash the size is anywhere in `[L, max(W, S)]`; a page inside it
+  that holds old bytes past the end of D reads as zeros. Without a Truncate this is
+  `[S, W]`.
+- R5. An unsynced Truncate may revert: the old size and old bytes can reappear. A
+  Sync after it makes it final. Truncate cannot grow a file in M1 (`fs.ErrInvalid`).
+- R5a. What a power loss leaves is durable: D becomes the post-crash bytes, so a
+  second power loss without writes changes nothing.
 - R6. Create and remove survive only after `SyncDir`; before that, either outcome.
 - R7. A remove then a create of the same name before `SyncDir` leaves the old file with
   its old bytes, the new file, or no entry; never a mix.
@@ -104,8 +115,10 @@ Faults
 3. Zeros: a size larger than the persisted bytes reads as zeros in the gap (R4).
    Covered by test 2, which counts a page inside the file that reads as zeros
    ("zeroed") separately from a page past the end ("vanished").
-4. Truncate revert: truncate without Sync, power loss; over many seeds both the old and
-   the new size are seen (R5).
+4. Truncate revert: write 2 pages, Sync, truncate to 1 page, write 1 new page, power
+   loss. Page 0 is exact; over many seeds page 1 is seen holding its old bytes (the
+   truncate reverted) and its new bytes. Truncate then Sync then power loss always
+   leaves exactly the truncated file. Truncate to a larger size fails (R5).
 5. Directory: create without SyncDir, power loss; both "present" and "absent" are seen;
    with SyncDir, always present (R6).
 6. Remove then create: over many seeds exactly the three outcomes of R7 are seen, and

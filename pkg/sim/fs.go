@@ -17,6 +17,10 @@ type File interface {
 
 	// Size returns the file size as reads see it, synced or not.
 	Size() (int64, error)
+
+	// Truncate shrinks the file to size bytes; it fails with fs.ErrInvalid if size is
+	// negative or larger than the file. Like a write, it is not durable until Sync.
+	Truncate(size int64) error
 }
 
 // FS is a flat filesystem: names are plain file names in one directory (spec D3).

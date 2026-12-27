@@ -29,8 +29,9 @@ type MemFS struct {
 
 // memFile is the state of one file, which outlives handles and crashes.
 type memFile struct {
-	data   []byte // what reads see; len(data) is the written size W
-	synced int    // the synced size S, set by the last successful Sync
+	data    []byte // what reads see; len(data) is the written size W
+	durable []byte // the disk image D at the last successful Sync; S = len(durable)
+	low     int    // the low size L: the smallest len(data) since the last Sync
 }
 
 // memHandle is an open File. It belongs to the "process" that opened it: after a
@@ -99,48 +100,73 @@ func (m *MemFS) PowerLoss() {
 	}
 }
 
-// loseUnsynced applies a power loss to one file. Bytes [0, S) stay exactly (R1).
-// The new size is drawn in [S, W] (R4); then each page touching [S, size) survives,
-// vanishes (reads as zeros) or is garbled, torn per sector (R2). On the page shared
-// with synced bytes only the bytes from S on are touched (R3). Draw order: size,
-// then for each page in file order its outcome, and if garbled its sectors' draws.
+// loseUnsynced applies a power loss to one file. The exact prefix P = min(L, S) stays
+// (R1). The new size is drawn in [L, max(W, S)] (R4); then each page touching
+// [P, size) holds its new bytes, its old bytes (zeros past the end of D) or is
+// garbled, torn per sector (R2). On the page shared with the prefix only bytes from P
+// on change (R3). Draw order: size, then for each page in file order its outcome,
+// and if garbled its sectors' draws. Without a Truncate, L = S, so this draws exactly
+// as the model did before Truncate existed.
 func (f *memFile) loseUnsynced(rng *rand.Rand) {
-	s, w := f.synced, len(f.data)
-	if s == w {
-		return // nothing unsynced
+	s, w := len(f.durable), len(f.data)
+	if f.low == s && w == s {
+		return // unchanged since the last Sync: data equals durable
 	}
-	size := s + rng.IntN(w-s+1)
-	out := make([]byte, size) // a new buffer, so a vanished page is truly zero
-	copy(out, f.data[:s])
-	for start := s - s%pageSize; start < size; start += pageSize {
-		lo, hi := max(start, s), min(start+pageSize, size)
+	p := min(f.low, s)
+	size := f.low + rng.IntN(max(w, s)-f.low+1)
+	out := make([]byte, size) // a new buffer, so bytes past D are truly zero
+	copy(out, f.data[:p])
+	for start := p - p%pageSize; start < size; start += pageSize {
+		lo, hi := max(start, p), min(start+pageSize, size)
 		switch rng.IntN(3) {
-		case 0: // survived
-			copy(out[lo:hi], f.data[lo:hi])
-		case 1: // vanished: out is already zero
+		case 0: // the new bytes reached the disk
+			f.newBytes(out, lo, hi)
+		case 1: // the page never reached the disk: its old bytes remain
+			fill(out, f.durable, lo, hi)
 		case 2: // garbled
-			tearSectors(out, f.data, lo, hi, rng)
+			f.tearSectors(out, lo, hi, rng)
 		}
 	}
 	f.data = out
+	f.durable = slices.Clone(out)
+	f.low = size
 }
 
-// tearSectors garbles out[lo:hi] sector by sector: each sector holds its new bytes
-// from data, stays zero, or gets random bytes (spec D4). Sectors are aligned to file
-// offsets, so a sector that starts before lo is torn only from lo on. Draw order:
-// per sector in file order its outcome, then its random bytes if any.
-func tearSectors(out, data []byte, lo, hi int, rng *rand.Rand) {
+// tearSectors garbles out[lo:hi] sector by sector: each sector holds its new bytes,
+// its old bytes (zeros past the end of D) or random bytes (spec D4). Sectors are
+// aligned to file offsets, so a sector that starts before lo is torn only from lo on.
+// Draw order: per sector in file order its outcome, then its random bytes if any.
+func (f *memFile) tearSectors(out []byte, lo, hi int, rng *rand.Rand) {
 	for start := lo - lo%sectorSize; start < hi; start += sectorSize {
 		a, b := max(start, lo), min(start+sectorSize, hi)
 		switch rng.IntN(3) {
 		case 0: // the new bytes reached the disk
-			copy(out[a:b], data[a:b])
-		case 1: // the sector never reached the disk: out is already zero
+			f.newBytes(out, a, b)
+		case 1: // the sector never reached the disk: its old bytes remain
+			fill(out, f.durable, a, b)
 		case 2: // the drive returned garbage
 			for i := a; i < b; i++ {
 				out[i] = byte(rng.Uint32())
 			}
 		}
+	}
+}
+
+// newBytes writes the file's new content for [a, b) into out: data where it
+// reaches, and past its end the old bytes, since nothing new was written there (a
+// reverted Truncate brings back a size larger than W).
+func (f *memFile) newBytes(out []byte, a, b int) {
+	fill(out, f.data, a, b)
+	if b > len(f.data) {
+		fill(out, f.durable, max(a, len(f.data)), b)
+	}
+}
+
+// fill copies src[a:b] into out[a:b], leaving out unchanged where src ends; out is
+// zero there because the caller built it with make.
+func fill(out, src []byte, a, b int) {
+	if a < len(src) {
+		copy(out[a:b], src[a:min(b, len(src))])
 	}
 }
 
@@ -202,15 +228,32 @@ func (h *memHandle) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-// Sync makes every byte written so far durable by moving the synced size to the
-// written size.
+// Sync makes the file as reads see it durable, Truncates included: the durable
+// image becomes a copy of the current bytes.
 func (h *memHandle) Sync() error {
 	h.fs.mu.Lock()
 	defer h.fs.mu.Unlock()
 	if err := h.check("sync"); err != nil {
 		return err
 	}
-	h.f.synced = len(h.f.data)
+	h.f.durable = slices.Clone(h.f.data)
+	h.f.low = len(h.f.data)
+	return nil
+}
+
+// Truncate shrinks the file to size bytes. Reads see the new size at once, but the
+// disk keeps the old size and bytes until Sync, so a power loss may revert it (R5).
+func (h *memHandle) Truncate(size int64) error {
+	h.fs.mu.Lock()
+	defer h.fs.mu.Unlock()
+	if err := h.check("truncate"); err != nil {
+		return err
+	}
+	if size < 0 || size > int64(len(h.f.data)) {
+		return &fs.PathError{Op: "truncate", Path: h.name, Err: fs.ErrInvalid}
+	}
+	h.f.data = h.f.data[:size]
+	h.f.low = min(h.f.low, int(size))
 	return nil
 }
 

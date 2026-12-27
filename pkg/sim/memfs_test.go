@@ -3,6 +3,7 @@ package sim_test
 import (
 	"bytes"
 	"errors"
+	iofs "io/fs"
 	"os"
 	"strconv"
 	"testing"
@@ -289,4 +290,154 @@ func newThenZero(page, want []byte, sector int) bool {
 		}
 	}
 	return false
+}
+
+// readAll opens name and returns its whole content as reads see it.
+func readAll(t *testing.T, fsys sim.FS, name string) []byte {
+	t.Helper()
+	f, err := fsys.Open(name)
+	if err != nil {
+		t.Fatalf("open %s: %v", name, err)
+	}
+	size, err := f.Size()
+	if err != nil {
+		t.Fatalf("size %s: %v", name, err)
+	}
+	if size == 0 {
+		return nil
+	}
+	got := make([]byte, size)
+	if _, err := f.ReadAt(got, 0); err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return got
+}
+
+// Spec test 4 (R1, R4, R5): write 2 pages, Sync, truncate to 1 page and write 1 new
+// page. After a power loss page 0 is exact, and across seeds page 1 is seen with its
+// old bytes (the truncate reverted) and with its new bytes.
+func TestMemFSPowerLossCanRevertUnsyncedTruncate(t *testing.T) {
+	const page = 4096
+	old := pattern(2 * page)
+	fresh := bytes.Repeat([]byte{0xEE}, page)
+	n := seedCount(t)
+	sawOld, sawNew := 0, 0
+
+	for seed := range uint64(n) {
+		fs := sim.NewMemFS(seed)
+		f, err := fs.Create("wal")
+		if err != nil {
+			t.Fatalf("seed %d: create: %v", seed, err)
+		}
+		writeAll(t, f, old)
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		if err := f.Truncate(page); err != nil {
+			t.Fatalf("seed %d: truncate: %v", seed, err)
+		}
+		writeAll(t, f, fresh)
+
+		fs.PowerLoss()
+
+		got := readAll(t, fs, "wal")
+		if len(got) < page || len(got) > 2*page {
+			t.Fatalf("seed %d: size %d, want in [%d, %d]", seed, len(got), page, 2*page)
+		}
+		if !bytes.Equal(got[:page], old[:page]) {
+			t.Fatalf("seed %d: page 0 changed", seed)
+		}
+		tail := got[page:]
+		switch {
+		case len(tail) == 0:
+		case bytes.Equal(tail, old[page:len(got)]):
+			sawOld++
+		case bytes.Equal(tail, fresh[:len(tail)]):
+			sawNew++
+		}
+	}
+
+	if sawOld == 0 {
+		t.Errorf("page 1 never came back with its old bytes over %d seeds", n)
+	}
+	if sawNew == 0 {
+		t.Errorf("page 1 never kept its new bytes over %d seeds", n)
+	}
+}
+
+// Spec test 4 (R5): a Sync after Truncate makes it final, so a power loss always
+// leaves exactly the truncated file.
+func TestMemFSSyncedTruncateIsFinal(t *testing.T) {
+	const page = 4096
+	old := pattern(2 * page)
+
+	for seed := range uint64(seedCount(t)) {
+		fs := sim.NewMemFS(seed)
+		f, err := fs.Create("wal")
+		if err != nil {
+			t.Fatalf("seed %d: create: %v", seed, err)
+		}
+		writeAll(t, f, old)
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		if err := f.Truncate(page); err != nil {
+			t.Fatalf("seed %d: truncate: %v", seed, err)
+		}
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync after truncate: %v", seed, err)
+		}
+
+		fs.PowerLoss()
+
+		if got := readAll(t, fs, "wal"); !bytes.Equal(got, old[:page]) {
+			t.Fatalf("seed %d: got %d bytes, want exactly the first %d", seed, len(got), page)
+		}
+	}
+}
+
+// Spec test 4 (R5): Truncate cannot grow a file in M1.
+func TestMemFSTruncateCannotGrow(t *testing.T) {
+	fs := sim.NewMemFS(1)
+	f, err := fs.Create("wal")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	writeAll(t, f, []byte("abc"))
+	if err := f.Truncate(4); !errors.Is(err, iofs.ErrInvalid) {
+		t.Fatalf("truncate to a larger size: err = %v, want fs.ErrInvalid", err)
+	}
+	if got := readAll(t, fs, "wal"); !bytes.Equal(got, []byte("abc")) {
+		t.Fatalf("content %q after a failed truncate, want %q", got, "abc")
+	}
+}
+
+// Spec R5a: what a power loss leaves is durable, so a second power loss without
+// writes in between changes nothing.
+func TestMemFSSecondPowerLossKeepsWhatTheFirstLeft(t *testing.T) {
+	const page = 4096
+	data := pattern(9 * page)
+
+	for seed := range uint64(seedCount(t)) {
+		fs := sim.NewMemFS(seed)
+		f, err := fs.Create("wal")
+		if err != nil {
+			t.Fatalf("seed %d: create: %v", seed, err)
+		}
+		writeAll(t, f, data[:page])
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		writeAll(t, f, data[page:])
+
+		fs.PowerLoss()
+		first := readAll(t, fs, "wal")
+		fs.PowerLoss()
+		second := readAll(t, fs, "wal")
+
+		if !bytes.Equal(first, second) {
+			t.Fatalf("seed %d: second power loss changed the file: %d bytes, then %d",
+				seed, len(first), len(second))
+		}
+	}
 }
