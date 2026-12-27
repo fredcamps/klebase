@@ -26,6 +26,8 @@ type MemFS struct {
 	durableDir map[string]*memFile // the names at the last SyncDir (spec R6)
 	gen        uint64              // crash generation; an older handle is dead
 	rng        *rand.Rand          // every crash choice; seeded, so a run replays (R14)
+	faults     FaultHook           // asked before every Write and Sync; nil: no faults
+	syncFailed bool                // a Sync failed since the last power loss (R9)
 }
 
 // memFile is the state of one file, which outlives handles and crashes.
@@ -140,17 +142,38 @@ func (m *MemFS) PowerLoss() {
 	}
 	m.files = after
 	m.durableDir = maps.Clone(after)
+	m.syncFailed = false
 }
 
 // Restart simulates the process being killed (kill -9) while the machine keeps
 // running: every open handle dies, but the page cache survives, so every written
 // byte and every unsynced Create or Remove stays visible. Nothing becomes durable: a
 // later PowerLoss loses the same things it would have lost without the restart
-// (spec R8). It draws no random numbers.
-func (m *MemFS) Restart() {
+// (spec R8). It draws no random numbers. After a failed Sync it changes nothing and
+// returns ErrRestartAfterFailedSync until the next PowerLoss (R9).
+func (m *MemFS) Restart() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.syncFailed {
+		return ErrRestartAfterFailedSync
+	}
 	m.gen++
+	return nil
+}
+
+// SetFaults installs h, which is asked before every Write and Sync; nil removes it.
+func (m *MemFS) SetFaults(h FaultHook) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.faults = h
+}
+
+// fault asks the hook about op, if one is installed. The caller holds m.mu.
+func (m *MemFS) fault(op Op, n int) (int, error) {
+	if m.faults == nil {
+		return 0, nil
+	}
+	return m.faults(op, n)
 }
 
 // entryAfterCrash returns the file a name points to after a power loss, or nil if
@@ -271,12 +294,18 @@ func (h *memHandle) check(op string) error {
 }
 
 // Write appends p to the file. The bytes are readable at once but not durable
-// until Sync.
+// until Sync. An injected fault stores only the first keep bytes of p, clamped to
+// [0, len(p)], and returns (keep, err): a short write (spec R10).
 func (h *memHandle) Write(p []byte) (int, error) {
 	h.fs.mu.Lock()
 	defer h.fs.mu.Unlock()
 	if err := h.check("write"); err != nil {
 		return 0, err
+	}
+	if keep, err := h.fs.fault(OpWrite, len(p)); err != nil {
+		keep = min(max(keep, 0), len(p))
+		h.f.data = append(h.f.data, p[:keep]...)
+		return keep, &fs.PathError{Op: "write", Path: h.name, Err: err}
 	}
 	h.f.data = append(h.f.data, p...)
 	return len(p), nil
@@ -304,12 +333,17 @@ func (h *memHandle) ReadAt(p []byte, off int64) (int, error) {
 }
 
 // Sync makes the file as reads see it durable, Truncates included: the durable
-// image becomes a copy of the current bytes.
+// image becomes a copy of the current bytes. An injected fault returns the error
+// and leaves the durable image unchanged; the bytes stay readable (spec R11).
 func (h *memHandle) Sync() error {
 	h.fs.mu.Lock()
 	defer h.fs.mu.Unlock()
 	if err := h.check("sync"); err != nil {
 		return err
+	}
+	if _, err := h.fs.fault(OpSync, 0); err != nil {
+		h.fs.syncFailed = true
+		return &fs.PathError{Op: "sync", Path: h.name, Err: err}
 	}
 	h.f.durable = slices.Clone(h.f.data)
 	h.f.low = len(h.f.data)

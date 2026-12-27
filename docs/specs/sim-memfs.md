@@ -89,7 +89,9 @@ Power loss
 Process restart
 - R8. Every written byte stays readable (W unchanged), but is still not durable: a
   later power loss applies R1-R7 with the same S.
-- R9. A restart is injected only when no Sync has failed since the last power loss.
+- R9. A restart is allowed only when no Sync has failed since the last power loss;
+  otherwise `Restart` returns `ErrRestartAfterFailedSync`. M1 does not model the
+  clean-but-not-durable pages a failed fsync leaves (M3, known issue 22).
 
 Crash API (D1)
 - R15. `MemFS.PowerLoss()` and `MemFS.Restart()` are methods on MemFS, not on `FS`,
@@ -98,9 +100,17 @@ Crash API (D1)
 - R17. A crash invalidates every open `File`: any later call on it returns an error;
   the test reopens through the FS.
 
-Faults
-- R10. A write can fail or be short; it returns an error.
-- R11. A Sync can fail; it returns an error and S does not advance.
+Faults (D2: a callback)
+- `MemFS.SetFaults(h FaultHook)` installs a hook (nil removes it). The hook is asked
+  before every Write and Sync as `h(op, n)`, with `op` = `OpWrite` or `OpSync` and
+  `n` = len(p) for a write, 0 for a Sync; it returns `(keep, err)`. A nil error lets
+  the operation run. The hook runs with MemFS locked and must not call MemFS.
+- `ErrInjected` marks an injected fault; `FailNth(op, n)` returns a hook that fails
+  the nth call of op (1-based, counted from install) with `ErrInjected`.
+- R10. A write can fail or be short: with a non-nil error it stores only the first
+  keep bytes of p (clamped to [0, len(p)]) and returns (keep, err).
+- R11. A Sync can fail: it returns the error, and D and L stay unchanged; the bytes
+  stay readable but are not durable.
 - R12. A crash (power loss or restart) can be injected before or after any operation.
 - R13. A bit flip can be injected in a chosen byte range (WAL, segment header).
 - R14. All choices come from the seeded Rand: the same seed and the same operations
@@ -146,7 +156,7 @@ Faults
 ## Open decisions
 
 - D1 (decided 2026-12-26): MemFS methods, see R15-R17.
-- D2 (open, decide before test 8): a fault plan set up before the run, or a callback
-  asked at each operation.
+- D2 (decided 2026-12-26): a callback (`FaultHook`), see Faults. A fault plan can
+  later be built on it as a helper that returns a hook.
 - D3 (decided 2026-12-26): flat names in one directory in M1.
 - D4 (decided 2026-12-26): per-sector mix, see R2.

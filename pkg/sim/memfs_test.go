@@ -618,7 +618,9 @@ func TestMemFSRestartKeepsUnsyncedStateReadableButNotDurable(t *testing.T) {
 		}
 		writeAll(t, g, []byte("abc"))
 
-		fs.Restart()
+		if err := fs.Restart(); err != nil {
+			t.Fatalf("seed %d: restart: %v", seed, err)
+		}
 
 		if _, err := f.Size(); !errors.Is(err, sim.ErrCrashed) {
 			t.Fatalf("seed %d: old handle after restart: err = %v, want ErrCrashed", seed, err)
@@ -647,5 +649,107 @@ func TestMemFSRestartKeepsUnsyncedStateReadableButNotDurable(t *testing.T) {
 	if lostBytes == 0 || lostCreate == 0 {
 		t.Errorf("power loss after restart: lost bytes %d, lost create %d over %d seeds; "+
 			"want both > 0 (the restart must not make anything durable)", lostBytes, lostCreate, n)
+	}
+}
+
+// Spec test 8 (R9, R11): a failed Sync returns the error and leaves the durable image
+// unchanged: the bytes stay readable, a restart is refused until the next power loss,
+// and a power loss can still lose them.
+func TestMemFSFailedSyncLeavesDurableImage(t *testing.T) {
+	const page = 4096
+	data := pattern(2 * page)
+	n := seedCount(t)
+	lost := 0
+
+	for seed := range uint64(n) {
+		fs := sim.NewMemFS(seed)
+		f := create(t, fs, "wal")
+		writeAll(t, f, data[:page])
+		if err := f.Sync(); err != nil {
+			t.Fatalf("seed %d: sync: %v", seed, err)
+		}
+		writeAll(t, f, data[page:])
+		fs.SetFaults(sim.FailNth(sim.OpSync, 1))
+		if err := f.Sync(); !errors.Is(err, sim.ErrInjected) {
+			t.Fatalf("seed %d: failing sync: err = %v, want ErrInjected", seed, err)
+		}
+		fs.SetFaults(nil)
+
+		if got := readAll(t, fs, "wal"); !bytes.Equal(got, data) {
+			t.Fatalf("seed %d: after a failed sync got %d bytes, want all %d readable",
+				seed, len(got), len(data))
+		}
+		if err := fs.Restart(); !errors.Is(err, sim.ErrRestartAfterFailedSync) {
+			t.Fatalf("seed %d: restart after failed sync: err = %v, want "+
+				"ErrRestartAfterFailedSync", seed, err)
+		}
+
+		fs.PowerLoss()
+
+		got := readAll(t, fs, "wal")
+		if len(got) < page || !bytes.Equal(got[:page], data[:page]) {
+			t.Fatalf("seed %d: synced page lost after a failed sync", seed)
+		}
+		if len(got) < len(data) {
+			lost++
+		}
+		if err := fs.Restart(); err != nil {
+			t.Fatalf("seed %d: restart after power loss: %v", seed, err)
+		}
+	}
+
+	if lost == 0 {
+		t.Errorf("power loss after a failed sync never lost bytes over %d seeds: "+
+			"the failed sync made them durable", n)
+	}
+}
+
+// Spec test 9 (R10): a failed write stores only the first keep bytes, clamped to
+// [0, len(p)], and returns (keep, err).
+func TestMemFSShortWriteStoresOnlyReportedBytes(t *testing.T) {
+	cases := []struct {
+		keep int
+		want string
+	}{
+		{keep: -1, want: ""},
+		{keep: 0, want: ""},
+		{keep: 3, want: "abc"},
+		{keep: 99, want: "abcdef"},
+	}
+	for _, c := range cases {
+		fs := sim.NewMemFS(1)
+		f := create(t, fs, "wal")
+		fs.SetFaults(func(op sim.Op, n int) (int, error) {
+			if op == sim.OpWrite {
+				return c.keep, sim.ErrInjected
+			}
+			return 0, nil
+		})
+		n, err := f.Write([]byte("abcdef"))
+		if !errors.Is(err, sim.ErrInjected) {
+			t.Fatalf("keep %d: err = %v, want ErrInjected", c.keep, err)
+		}
+		if n != len(c.want) {
+			t.Fatalf("keep %d: n = %d, want %d", c.keep, n, len(c.want))
+		}
+		fs.SetFaults(nil)
+		if got := readAll(t, fs, "wal"); string(got) != c.want {
+			t.Fatalf("keep %d: content %q, want %q", c.keep, got, c.want)
+		}
+	}
+}
+
+// FailNth fails only the nth call of its op and lets every other call run.
+func TestFailNthFailsOnlyTheNthCall(t *testing.T) {
+	h := sim.FailNth(sim.OpSync, 2)
+	for i, want := range []bool{false, false, true, false} {
+		op := sim.OpSync
+		if i == 0 {
+			op = sim.OpWrite // other ops are not counted
+		}
+		_, err := h(op, 0)
+		if got := errors.Is(err, sim.ErrInjected); got != want {
+			t.Fatalf("call %d (%v): failed = %v, want %v", i, op, got, want)
+		}
 	}
 }
