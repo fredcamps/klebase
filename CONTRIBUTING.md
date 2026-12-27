@@ -34,12 +34,13 @@ make all                                 # fmt, vet, test
 
 | Command | What it does | Run in CI |
 |---|---|---|
+| `make deps` | download modules; install golangci-lint v2.16.0 (the CI version) | no |
 | `make fmt` | `gofmt` the tree | yes (check only) |
 | `make vet` | `go vet ./...` | yes |
 | `make test` | `go test ./...` | — |
 | `make race` | tests with the race detector | yes |
 | `make cover` | coverage summary | no |
-| `make lint` | `golangci-lint` on the root module (must be installed; CI also lints `bff/`) | yes |
+| `make lint` | `golangci-lint` on the root module (`make deps` installs it; CI also lints `bff/`) | yes |
 
 CI must be green before a pull request is merged.
 
