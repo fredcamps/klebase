@@ -1,0 +1,127 @@
+# Spec: pkg/sim filesystem and randomness (M1)
+
+Status: draft · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
+docs/ARCHITECTURE.md Tier 5
+
+## Goal
+
+Every disk and randomness access in Klebase goes through `pkg/sim`, so the WAL can be
+tested against a simulated disk that loses power or kills the process at any
+operation, and every run replays byte for byte from one seed.
+
+## Scope
+
+In M1:
+- `FS`, `File` and `Rand` interfaces
+- `OSFS` (real filesystem) and a `crypto/rand` source (real)
+- `MemFS` (simulated, fault-injecting) and a seeded source (simulated)
+
+Not in M1: `Clock`, `Net`, the scheduler, `sim.Runtime` (M2 onwards); the
+clean-but-readable page model after a failed Sync (M3, known issue 22); full disk;
+the OSFS behaviour suite (deferred, K4).
+
+## Terms
+
+- Written size W: the file size as reads see it now.
+- Synced size S: the file size at the last successful `File.Sync`. S ≤ W.
+- Page: an aligned 4 KiB range of a file. Page p covers `[p·4096, (p+1)·4096)`.
+- Shared page: the page holding byte S−1 when S is not a multiple of 4096.
+- Sector: an aligned 512-byte range inside a page.
+- Power loss: the simulated machine loses power; unsynced state may be lost.
+- Process restart: the simulated process is killed (kill -9); the "kernel" survives.
+
+## Interfaces (contract; Go names are proposals)
+
+FS
+- Create, open, remove a file by name; list a directory.
+- `SyncDir(dir)`: makes earlier create and remove in `dir` durable. OSFS opens the
+  directory and calls Sync on it.
+
+File
+- Write (append at the current end), ReadAt, Truncate, Size, Sync, Close.
+- Sync on OSFS: `F_FULLFSYNC` on macOS, `fsync` on Linux; never `fdatasync`.
+
+Rand
+- Fills a byte slice. The real source wraps `crypto/rand`; the seeded source is
+  deterministic per seed. A u64 drawn from Rand is read big-endian.
+
+Every method returns an error; no implementation panics on I/O failure.
+
+## MemFS model
+
+Normal operation
+- Reads see every successful write at once (W), whether synced or not.
+
+Power loss
+- R1. Bytes `[0, S)` survive exactly.
+- R2. Each page covering `[S, W)` independently survives, vanishes or is garbled,
+  in any order; a garbled page is torn per sector: each sector holds its new bytes,
+  zeros or seeded random bytes.
+- R3. On the shared page only bytes at or past S may vanish or be garbled.
+- R4. After the crash the size is anywhere in `[S, W]`; unpersisted pages inside it
+  read as zeros.
+- R5. An unsynced Truncate may revert: the old bytes can reappear.
+- R6. Create and remove survive only after `SyncDir`; before that, either outcome.
+- R7. A remove then a create of the same name before `SyncDir` leaves the old file with
+  its old bytes, the new file, or no entry; never a mix.
+
+Process restart
+- R8. Every written byte stays readable (W unchanged), but is still not durable: a
+  later power loss applies R1-R7 with the same S.
+- R9. A restart is injected only when no Sync has failed since the last power loss.
+
+Crash API (D1)
+- R15. `MemFS.PowerLoss()` and `MemFS.Restart()` are methods on MemFS, not on `FS`,
+  so code holding an `FS` cannot crash the disk.
+- R16. A crash applies to every file and directory entry of the MemFS at once.
+- R17. A crash invalidates every open `File`: any later call on it returns an error;
+  the test reopens through the FS.
+
+Faults
+- R10. A write can fail or be short; it returns an error.
+- R11. A Sync can fail; it returns an error and S does not advance.
+- R12. A crash (power loss or restart) can be injected before or after any operation.
+- R13. A bit flip can be injected in a chosen byte range (WAL, segment header).
+- R14. All choices come from the seeded Rand: the same seed and the same operations
+  give the same bytes after every crash.
+
+## Acceptance criteria (one test each, written first)
+
+1. Shared page: write 5,000 bytes, Sync, write 3,000 more, power loss. Over many seeds,
+   bytes `[0, 5000)` equal what was written and the size is in `[5000, 8000]` (R1, R3,
+   R4).
+2. Unsynced pages: write 8 pages past S, power loss. Per seed, every page past S is
+   exactly one of: survived (its new bytes), vanished (zeros or past the size) or
+   garbled (R2's sector mix). Across all seeds and pages together, each of the three
+   outcomes is seen at least once (1,600 samples at 200 seeds) (R2).
+3. Zeros: a size larger than the persisted bytes reads as zeros in the gap (R4).
+4. Truncate revert: truncate without Sync, power loss; over many seeds both the old and
+   the new size are seen (R5).
+5. Directory: create without SyncDir, power loss; both "present" and "absent" are seen;
+   with SyncDir, always present (R6).
+6. Remove then create: over many seeds exactly the three outcomes of R7 are seen, and
+   no mixed one.
+7. Restart: after a restart all W bytes read back; a power loss after it still obeys
+   R1-R4 with the old S (R8).
+8. Failed Sync: an injected failure returns an error and S stays; a restart is not
+   offered afterwards (R9, R11).
+9. Short write: an injected short write returns an error and writes at most the
+   reported bytes (R10).
+10. Replay: two runs with the same seed and operations give identical bytes after
+    every crash. Among 100 other seeds, at least one gives different bytes, which
+    proves the seed is used at all (R14).
+11. Errors: no method panics; closed files return an error.
+12. Torn sector: over many seeds, a garbled page is seen with new sectors followed by
+    zero sectors (R2).
+13. Stale handle: a write or read on a File opened before a crash returns an error
+    (R17).
+
+"Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
+
+## Open decisions
+
+- D1 (decided 2026-12-26): MemFS methods, see R15-R17.
+- D2 (open, decide before test 8): a fault plan set up before the run, or a callback
+  asked at each operation.
+- D3 (decided 2026-12-26): flat names in one directory in M1.
+- D4 (decided 2026-12-26): per-sector mix, see R2.

@@ -561,7 +561,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    pass "fmt matches"); the first timeline is 1
    header   = [ magic u32 | fmt u8 | timeline u32 | segment_id u64 (random) | first_lsn u64
               | crc32c u32 ] (29 bytes, fixed); every frame's fmt must equal its segment's
-              fmt, and a new fmt starts a new segment
+              fmt, and a new fmt starts a new segment; segment_id is drawn again at creation
+              while crc32c(segment_id ‖ len = 0) = 0, so a zero-filled tail always fails its CRC
    segment  = [ header | frames… ], at most 64 MiB, file <timeline>-<first_lsn>.wal (hex);
               header first_lsn = its first frame's first_lsn; segment N+1's first_lsn must be
               segment N's last LSN + 1, and its timeline must be ≥ segment N's; promote always

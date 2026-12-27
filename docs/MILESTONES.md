@@ -172,7 +172,9 @@ Deliverables
       (kill -9, injected only when no Sync has failed since the last simulated power loss)
       is modelled separately from a power loss: unsynced bytes stay readable after a restart but are still not durable;
       create and delete survive a crash only after a Sync of the directory
-      (before that, either outcome); after a crash a file's size is anywhere from its
+      (before that, either outcome); a delete then a create of the same name before a
+      directory Sync leaves, after a crash, the old file with its old bytes, the new
+      file, or no entry (never a mix); after a crash a file's size is anywhere from its
       synced size to its written size, and unpersisted pages inside it read as zeros; an
       unsynced truncate may revert on a crash (the old bytes can reappear)
 - [ ] `internal/wal` frame format: one frame per group, `[len | crc32c(segment_id‖len‖body) | body]`,
@@ -194,7 +196,9 @@ Deliverables
       the scan skips the fmt check and never reads past the frame or EOF); a CRC-valid
       frame that fails to decode is `ErrCorrupt`; a last segment no
       longer than its header is deleted, valid header or not; if no segment is left (or the
-      directory is empty), a new one is created through the creation steps (first_lsn 1); refuse to start with `ErrCorrupt` on corruption elsewhere
+      directory is empty), a new one is created through the creation steps (first_lsn 1); refuse to start with `ErrCorrupt` on corruption elsewhere;
+      order: truncate a torn tail, then apply the header-only rule (delete and create a
+      new segment), then Sync before recovery returns
 - [ ] `Append(group)`: one frame, one write + one `File.Sync` per group
 - [ ] Failed write or sync poisons the log; callers get "outcome unknown", never
       "aborted"; oversized frames rejected before any allocation; M1 never retries a
@@ -205,7 +209,9 @@ Deliverables
 - [ ] Crash-loop seed count from the `KLEBASE_SEEDS` environment variable (200 when unset)
 - [x] golangci-lint in CI (approved 2026-12-26)
 - [ ] One segment file named `<timeline>-<first_lsn>.wal`, with a fixed 29-byte header
-      (magic, fmt, timeline, random segment_id, first_lsn, crc32c); crash-safe creation
+      (magic, fmt, timeline, random segment_id, first_lsn, crc32c); segment_id is drawn
+      again while crc32c(segment_id ‖ 0x00000000) = 0, so a zero-filled tail always fails
+      its CRC; crash-safe creation
       (create, sync file, sync directory); no preallocation; rotation and the 64 MiB cap
       move to M3
 
@@ -221,6 +227,11 @@ Done when
   and is truncated; a CRC-valid frame with batch_count = 0 is `ErrCorrupt`
 - After a simulated process restart (no power loss), recovery Syncs before it returns;
   removing that Sync makes the crash loop fail
+- A scripted Rand stub that first returns segment_id 0x000000002AA4D097 (big-endian;
+  crc32c of it ‖ len 0 is 0) makes segment creation draw again; the header holds the
+  second id
+- After the header-only rule, a segment whose parsed name (timeline, first_lsn)
+  disagrees with its header is `ErrCorrupt`; in M1 only, so is a second `.wal` file
 - A group answered "outcome unknown" is present or absent after recovery as one frame
   (all its batches or none), and only at its assigned LSNs
 - Every single-bit flip in a frame is detected as a bad frame (by the length check or the CRC)
@@ -356,7 +367,8 @@ Deliverables
 - [ ] Checkpoints with CRC footer; keep two; recovery = checkpoint + WAL replay
 - [ ] WAL rotation at 64 MiB (sync segment, create, sync file, sync directory; never
       recycled); recovery across segments (a bad frame in an earlier segment is
-      `ErrCorrupt`); a crash or failed Sync during rotation is recovered
+      `ErrCorrupt`); a crash or failed Sync during rotation is recovered; lifts the M1
+      single-segment rule (the name-equals-header rule stays)
 - [ ] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor)
 - [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6–8, 15–17, 22, 27, 31, 41, 42, 44, 45, 51, 52, 54 and 56 in ARCHITECTURE.md before coding
       (issue 15: OUT_OF_RANGE for L < gc_horizon covers only `unmodified_since`; tests:
