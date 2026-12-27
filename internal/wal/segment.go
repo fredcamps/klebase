@@ -108,18 +108,27 @@ func createSegment(fs sim.FS, rnd sim.Rand, timeline uint32, firstLSN uint64) (s
 
 // writeAndSync writes b in one Write, Syncs f, then Syncs the directory.
 func writeAndSync(fs sim.FS, f sim.File, b []byte) error {
-	n, err := f.Write(b)
-	if err == nil && n < len(b) {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		return fmt.Errorf("write: %w", err)
+	if err := writeFull(f, b); err != nil {
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("sync: %w", err)
 	}
 	if err := fs.SyncDir(); err != nil {
 		return fmt.Errorf("sync dir: %w", err)
+	}
+	return nil
+}
+
+// writeFull writes b in one Write; a short write is an error even when the File
+// reports none (io.ErrShortWrite).
+func writeFull(f sim.File, b []byte) error {
+	n, err := f.Write(b)
+	if err == nil && n < len(b) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return fmt.Errorf("write: %w", err)
 	}
 	return nil
 }
