@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"strconv"
 
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/pkg/sim"
@@ -68,6 +69,25 @@ func parseHeader(b []byte) (header, error) {
 // names sorts segments (spec W3).
 func segmentName(timeline uint32, firstLSN uint64) string {
 	return fmt.Sprintf("%08x-%016x.wal", timeline, firstLSN)
+}
+
+// parseSegmentName parses a name made by segmentName: exactly 8 and 16 lowercase
+// hex digits, so each segment has one name and sorting names sorts segments (W3).
+func parseSegmentName(name string) (timeline uint32, firstLSN uint64, ok bool) {
+	if len(name) != len("00000000-0000000000000000.wal") || name[8] != '-' || name[25:] != ".wal" {
+		return 0, 0, false
+	}
+	for i, c := range name[:25] {
+		if i != 8 && !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return 0, 0, false
+		}
+	}
+	t, err1 := strconv.ParseUint(name[:8], 16, 32)
+	l, err2 := strconv.ParseUint(name[9:25], 16, 64)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return uint32(t), l, true
 }
 
 // drawSegmentID reads an 8-byte id from rnd, drawing again while a zero-length
