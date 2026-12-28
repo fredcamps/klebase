@@ -703,6 +703,9 @@ Open questions (decide before M10 starts)
 - Service accounts: keys need a fast hash (PBKDF2 per RPC is too slow); known issues 10
   and 26 apply to new keys on a lagging replica
 - Cross-store Batches: no format change (ops carry store_id); db 0 stores excluded
+- Message broker and cache (ideas, not in scope): the broker is its own process with
+  partitioned logs (docs/specs/broker.md), and `Watch` later feeds it database changes;
+  the cache is an in-memory map with expiry and eviction (docs/specs/cache.md)
 
 Review questions
 1. Why must DeleteRange be logged, when the drop sweep is not?
