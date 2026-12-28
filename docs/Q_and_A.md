@@ -93,7 +93,8 @@ No: it is redo-only, with no undo and no compensation records. Only
 committed data ever reaches the log (one frame = one whole group, written
 and synced before anything is acknowledged or applied), and the tree on disk
 is never written with uncommitted data ("no steal"). Recovery loads the
-newest valid checkpoint and replays complete frames after it.
+newest valid checkpoint and replays complete frames after it. The cost is
+that a whole group must fit in memory and in one 8 MiB frame.
 </details>
 
 ### 8. What is the difference between a failed fsync and a lost fsync? (M1, GLOSSARY.md › Lost fsync)
@@ -678,11 +679,22 @@ exists the batch fails with `ABORTED`. `Put` stays an upsert. Unique field
 values (one account per email) need unique indexes, after M5.
 </details>
 
+### 61. The client got "outcome unknown". What should it do now? (M3, ARCHITECTURE.md › Tier 2, Batch rules)
+<details><summary>Answer</summary>
+
+It cannot know whether the write was saved, so sending it again blindly could
+apply it twice (add 10 to a balance, twice). Once the database has recovered,
+it retries with `expected_version`: if the first write survived, the version
+has changed and the retry is rejected. A rejection does not say who changed
+the key, so a client that must know stores a unique request id in the same
+batch.
+</details>
+
 ---
 
 ## Query processing and transport
 
-### 61. Why is there no query optimizer? (ARCHITECTURE.md › DBMS layers)
+### 62. Why is there no query optimizer? (ARCHITECTURE.md › DBMS layers)
 <details><summary>Answer</summary>
 
 A key-value request is already a plan: a point or a range on one store's
@@ -691,7 +703,7 @@ validation, and name and permission resolution; routing belongs to the
 execution layer. SQL on top would be a separate layer.
 </details>
 
-### 62. Why Connect-RPC on one port, and why no built-in TLS? (M4a)
+### 63. Why Connect-RPC on one port, and why no built-in TLS? (M4a)
 <details><summary>Answer</summary>
 
 One port serves HTTP/1.1 and h2c (`http.Server.Protocols`, standard
@@ -701,7 +713,7 @@ server warns whenever it listens on a non-loopback address, because it
 cannot tell whether a proxy is in front of it.
 </details>
 
-### 63. What does a TLS-terminating proxy protect, and what does it leave open? (M4a)
+### 64. What does a TLS-terminating proxy protect, and what does it leave open? (M4a)
 <details><summary>Answer</summary>
 
 It protects traffic between client and proxy. The hop from proxy to node is
@@ -709,7 +721,7 @@ plain, so it must stay on loopback or a trusted network, and the proxy can
 read every token and value.
 </details>
 
-### 64. Why does `pkg/client` redirect only to addresses it was configured with? (M4a, issue 28)
+### 65. Why does `pkg/client` redirect only to addresses it was configured with? (M4a, issue 28)
 <details><summary>Answer</summary>
 
 A replica answers a write with the primary's address. If the SDK followed
@@ -721,7 +733,7 @@ the BFF would become an SSRF relay.
 
 ## Replication and operations
 
-### 65. What data can be lost on failover, and why? (M4a)
+### 66. What data can be lost on failover, and why? (M4a)
 <details><summary>Answer</summary>
 
 Writes the old primary acknowledged but had not yet shipped. Replication is
@@ -730,7 +742,7 @@ replica's. Synchronous replication would remove that window at the cost of
 latency and of availability when the replica is down.
 </details>
 
-### 66. Why can a dead replica take down a primary, and how is that prevented? (M4a)
+### 67. Why can a dead replica take down a primary, and how is that prevented? (M4a)
 <details><summary>Answer</summary>
 
 If the primary kept WAL until every replica acknowledged it, a dead replica
@@ -739,7 +751,7 @@ replica that falls behind gets `OUT_OF_RANGE` and re-seeds from a
 checkpoint.
 </details>
 
-### 67. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M4a)
+### 68. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M4a)
 <details><summary>Answer</summary>
 
 The empty primary bootstraps a new database. If the healthy replica
@@ -748,7 +760,7 @@ re-seeded automatically it would delete the only good copy. A random
 and waits for an operator's `--reseed` (known issue 23).
 </details>
 
-### 68. How does read-your-writes work across nodes? (M4a)
+### 69. How does read-your-writes work across nodes? (M4a)
 <details><summary>Answer</summary>
 
 A write returns a token (its LSN). The SDK sends `AT_LEAST(token)` with
@@ -757,7 +769,7 @@ else `DEADLINE_EXCEEDED`. After a promote, a token from another timeline is
 rejected, because an LSN alone does not prove a shared history (issue 9).
 </details>
 
-### 69. What is split brain, and how does Klebase avoid it? (DEPLOYMENT.md)
+### 70. What is split brain, and how does Klebase avoid it? (DEPLOYMENT.md)
 <details><summary>Answer</summary>
 
 Two nodes both accept writes with diverging histories, e.g. Kubernetes
@@ -767,7 +779,7 @@ serves nothing; a node that finds a different history on its peer refuses
 writes (known issue 18). Automatic failover needs consensus (Raft, M7).
 </details>
 
-### 70. Why is promote a restart, not an RPC? (ARCHITECTURE.md › Routing)
+### 71. Why is promote a restart, not an RPC? (ARCHITECTURE.md › Routing)
 <details><summary>Answer</summary>
 
 No token or bug can trigger it over the network, and the promoted node runs
@@ -778,7 +790,7 @@ normal startup recovery before it accepts writes, then starts a new timeline.
 
 ## Security
 
-### 71. How does the replica verify a session token it never issued? (M4b)
+### 72. How does the replica verify a session token it never issued? (M4b)
 <details><summary>Answer</summary>
 
 The token is `user_id ‖ token_epoch ‖ expiry ‖ HMAC`, signed with a key every
@@ -788,7 +800,7 @@ replicated write (`LogoutAll` bumps `token_epoch`), and a lagging replica
 sees it late (known issues 10 and 26).
 </details>
 
-### 72. Why does closing a session not revoke its token? (M4b)
+### 73. Why does closing a session not revoke its token? (M4b)
 <details><summary>Answer</summary>
 
 Stateless tokens cannot be revoked one at a time without a session table.
@@ -796,14 +808,14 @@ Stateless tokens cannot be revoked one at a time without a session table.
 (12 h). `LogoutAll` ends every token of the user by bumping `token_epoch`.
 </details>
 
-### 73. Why does Login time not reveal whether a user exists? (M4b)
+### 74. Why does Login time not reveal whether a user exists? (M4b)
 <details><summary>Answer</summary>
 
 Unknown users are checked against a dummy hash, so both cases spend the same
 PBKDF2 time, and both get the same `UNAUTHENTICATED` message.
 </details>
 
-### 74. Why PBKDF2 at 600,000 iterations, and why not Argon2id? (M4b)
+### 75. Why PBKDF2 at 600,000 iterations, and why not Argon2id? (M4b)
 <details><summary>Answer</summary>
 
 A slow hash makes guessing from a stolen hash expensive; 600k is OWASP's
@@ -812,7 +824,7 @@ Argon2id would add `golang.org/x/crypto`. A cap on concurrent hashes keeps
 Login from starving the node's CPU (known issue 29).
 </details>
 
-### 75. What does the BFF protect against XSS, and what can it not? (M5)
+### 76. What does the BFF protect against XSS, and what can it not? (M5)
 <details><summary>Answer</summary>
 
 The Klebase token stays in the BFF; the browser holds only an `HttpOnly`,
@@ -821,7 +833,7 @@ Injected script cannot steal the token, but it can still act inside the open
 session. No design removes XSS completely.
 </details>
 
-### 76. Why are secrets in files, never in flags? (M4a)
+### 77. Why are secrets in files, never in flags? (M4a)
 <details><summary>Answer</summary>
 
 Flags appear in `ps` output and shell history. Klebase reads secrets from
@@ -833,7 +845,7 @@ readable by group or others.
 
 ## Design trade-offs
 
-### 77. Why a single writer? (ARCHITECTURE.md › Design decisions)
+### 78. Why a single writer? (ARCHITECTURE.md › Design decisions)
 <details><summary>Answer</summary>
 
 One goroutine orders every write: no locks in the write path, one LSN
@@ -842,7 +854,7 @@ commit amortises fsync, so throughput is about group size ÷ fsync latency
 (batches per second), not limited by the number of writers.
 </details>
 
-### 78. Why copy-on-write instead of in-place updates? (M2)
+### 79. Why copy-on-write instead of in-place updates? (M2)
 <details><summary>Answer</summary>
 
 Readers get immutable snapshots for free: no read locks. Time travel needs no
@@ -851,7 +863,7 @@ current snapshot answers a read at any X ≥ gc_horizon; old roots are not kept.
 relying on GC (Stage 1) or a reader registry (Stage 2) to free old nodes.
 </details>
 
-### 79. Why users and grants inside the database? (ARCHITECTURE.md › Design decision 9)
+### 80. Why users and grants inside the database? (ARCHITECTURE.md › Design decision 9)
 <details><summary>Answer</summary>
 
 They get MVCC, replication and recovery for free, and one set of rules
@@ -859,7 +871,7 @@ covers Go programs and the browser. The cost: auth state on a lagging
 replica is stale, so it refuses user authentication past a lag limit.
 </details>
 
-### 80. Why can't the live WAL go to object storage? (M8, ARCHITECTURE.md › Tier 4)
+### 81. Why can't the live WAL go to object storage? (M8, ARCHITECTURE.md › Tier 4)
 <details><summary>Answer</summary>
 
 The WAL needs small appends and `fsync` before every acknowledgement. Object
@@ -868,7 +880,7 @@ cost tens of milliseconds and many requests. So the live WAL stays on block
 storage, and only finished segments and checkpoints are archived (M8).
 </details>
 
-### 81. What is the recovery point objective with the archive, and what sets it? (M8)
+### 82. What is the recovery point objective with the archive, and what sets it? (M8)
 <details><summary>Answer</summary>
 
 The recovery point objective (RPO) is how much committed data a restore can
@@ -879,7 +891,7 @@ time-based rotation (close a segment after N seconds) would bound the RPO
 by time. The replica, if alive, still holds the newer frames.
 </details>
 
-### 82. What does `O_DIRECT` remove, and what must the database then do itself? (M9)
+### 83. What does `O_DIRECT` remove, and what must the database then do itself? (M9)
 <details><summary>Answer</summary>
 
 It removes the OS page cache from the path: no double caching and no
@@ -890,7 +902,7 @@ durable; a flush is still needed for the drive's cache. Linux and FreeBSD
 have it; macOS does not (it has `F_NOCACHE` instead).
 </details>
 
-### 83. Why does the WAL stay a file in M9? (M9)
+### 84. Why does the WAL stay a file in M9? (M9)
 <details><summary>Answer</summary>
 
 The WAL is small sequential appends with an fsync per group, which the
@@ -902,7 +914,7 @@ it gains little, and moving it would mean rebuilding
 the most tested part of the system.
 </details>
 
-### 84. What would you build next, and why? (MILESTONES.md › Stretch)
+### 85. What would you build next, and why? (MILESTONES.md › Stretch)
 <details><summary>Answer</summary>
 
 The on-disk copy-on-write tree (M6), to remove the memory limit, then Raft
@@ -912,4 +924,15 @@ sequencer and replica tests (validation moves to apply time) and needs a
 third node, because a majority of two is both. Then an object-store
 archive with point-in-time recovery (M8), and a raw block device page store
 (M9).
+</details>
+
+### 86. Why a key-value store, and not a row-based data layout? (ARCHITECTURE.md › Not built)
+<details><summary>Answer</summary>
+
+To focus on the log, MVCC and recovery, which a SQL database needs too,
+instead of schemas, column types, NULLs and schema changes. The two are
+layers, not opposites: a row can be stored as one pair, with the primary key
+as the key and the encoded columns as the value, as CockroachDB and TiDB do.
+The cost is that a value is opaque bytes: the server cannot read or update
+one column, so changing one field rewrites the whole value.
 </details>

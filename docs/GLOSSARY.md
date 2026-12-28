@@ -271,6 +271,15 @@ and applying every valid frame again.
 *Example:* after `kill -9`, Klebase replays frames 1 to 1001 and serves
 "Ana" again.
 
+**ARIES.** The classic recovery method for databases that update pages in place
+(IBM, 1992). Uncommitted changes may reach the data files, so after a crash it
+works in three passes: *analysis* (what was in progress?), *redo* (repeat every
+logged change) and *undo* (roll back transactions that never committed). Klebase
+needs only redo: a group is written to the log as one whole frame, and
+uncommitted data never reaches the tree.
+*Example:* a transaction changed a page on disk and then the power failed before
+its commit. ARIES must undo that change; in Klebase it could not have got there.
+
 **Resync scan.** After a bad frame, scanning the rest of the segment to make
 sure no valid frame follows. That is how a torn tail is told apart from
 corruption.
@@ -626,9 +635,10 @@ log (M7).
 
 ## Testing
 
-**Deterministic simulation.** Running the whole system against a fake disk,
-clock and network controlled by one random seed, so every run, including
-its crashes, can be replayed exactly.
+**Deterministic simulation testing (DST).** Running the system against a fake
+disk, clock and network controlled by one random seed, so every run, including
+its crashes, can be replayed exactly. In M1 Klebase simulates only the disk
+(MemFS). It finds only the failures its model includes.
 *Example:* seed 4711 crashes during the 37th write; running seed 4711 again
 crashes in exactly the same place.
 
