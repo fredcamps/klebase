@@ -1,6 +1,6 @@
 # Spec: internal/keys, order-preserving keys (M2)
 
-Status: draft · Milestone: M2 · Source: docs/MILESTONES.md "M2" (key encoding, space
+Status: implemented · Milestone: M2 · Source: docs/MILESTONES.md "M2" (key encoding, space
 tag, big-endian, "Done when"), docs/ARCHITECTURE.md "Key encoding"
 
 ## Goal
@@ -133,3 +133,5 @@ func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte)
 - K-D4 (accepted): an empty `to` means no limit, like nil, because Go code confuses the
   two easily and "keys before the empty key" is never useful. A range delete must
   check for an empty `to` itself.
+- K-D5 (accepted): LSN 0 is accepted here. The WAL record decoder already rejects it,
+  and K7 stays simple: the parser accepts exactly what the encoder builds.

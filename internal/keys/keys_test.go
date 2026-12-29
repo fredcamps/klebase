@@ -3,6 +3,8 @@ package keys_test
 import (
 	"bytes"
 	"cmp"
+	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -214,6 +216,82 @@ func TestUserKeyRange(t *testing.T) {
 // inRange reports whether start <= key < end.
 func inRange(key, start, end []byte) bool {
 	return bytes.Compare(start, key) <= 0 && bytes.Compare(key, end) < 0
+}
+
+// TestParsePrimaryRoundTrip checks K7: parsing returns the parts that were
+// written, and the user key is a copy.
+func TestParsePrimaryRoundTrip(t *testing.T) {
+	const seed = 5
+	r := rand.New(simrand.NewChaCha8(seed))
+	ids := []uint32{0, 1, math.MaxUint32}
+	lsns := []uint64{0, 1, 256, math.MaxUint64}
+
+	for range 10_000 {
+		db, store := ids[r.IntN(len(ids))], ids[r.IntN(len(ids))]
+		userKey, lsn := randomKey(r), lsns[r.IntN(len(lsns))]
+		b := keys.AppendPrimary(nil, db, store, userKey, lsn)
+
+		got, err := keys.ParsePrimary(b)
+		if err != nil {
+			t.Fatalf("seed %d: parse % x: %v", seed, b, err)
+		}
+		clear(b) // a UserKey that shared memory with b would change here
+		if got.DB != db || got.Store != store || got.LSN != lsn || !bytes.Equal(got.UserKey, userKey) {
+			t.Fatalf("seed %d: got %+v, want {%d %d %q %d}", seed, got, db, store, userKey, lsn)
+		}
+	}
+}
+
+// TestParsePrimaryRejects checks K7: every damaged key is ErrCorrupt.
+func TestParsePrimaryRejects(t *testing.T) {
+	prefix := keys.AppendPrefix(nil, 1, 2, keys.SpacePrimary)
+	lsn := bytes.Repeat([]byte{0xFF}, 8)
+	valid := slices.Concat(prefix, []byte{'a', 0x00, 0xFF, 0x00, 0x01}, lsn)
+	if _, err := keys.ParsePrimary(valid); err != nil {
+		t.Fatalf("valid key: %v", err)
+	}
+	withSpace := func(space byte) []byte {
+		b := bytes.Clone(valid)
+		b[keys.PrefixLen-1] = space
+		return b
+	}
+	cases := map[string][]byte{
+		"space 0":          withSpace(0x00),
+		"space secondary":  withSpace(keys.SpaceSecondary),
+		"space unknown":    withSpace(0x07),
+		"zero before 0x02": slices.Concat(prefix, []byte{'a', 0x00, 0x02, 0x00, 0x01}, lsn),
+		"no end mark":      slices.Concat(prefix, []byte("abc"), lsn),
+		"one extra byte":   append(bytes.Clone(valid), 0x00),
+	}
+	for n := range valid {
+		cases[fmt.Sprintf("first %d bytes", n)] = valid[:n]
+	}
+	for name, b := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got, err := keys.ParsePrimary(b); !errors.Is(err, keys.ErrCorrupt) {
+				t.Errorf("ParsePrimary(% x) = %+v, %v; want ErrCorrupt", b, got, err)
+			}
+		})
+	}
+}
+
+// FuzzParsePrimary checks K7 for any input: ParsePrimary accepts only bytes that
+// AppendPrimary builds, and never panics.
+func FuzzParsePrimary(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(keys.AppendPrimary(nil, 1, 2, []byte("a\x00b"), 5))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		p, err := keys.ParsePrimary(b)
+		if err != nil {
+			if !errors.Is(err, keys.ErrCorrupt) {
+				t.Fatalf("error %v does not match ErrCorrupt", err)
+			}
+			return
+		}
+		if again := keys.AppendPrimary(nil, p.DB, p.Store, p.UserKey, p.LSN); !bytes.Equal(again, b) {
+			t.Fatalf("accepted % x, but it encodes as % x", b, again)
+		}
+	})
 }
 
 // BenchmarkAppendPrimary shows the time and allocations of building one key.

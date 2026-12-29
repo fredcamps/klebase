@@ -3,8 +3,14 @@ package keys
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"slices"
 )
+
+// ErrCorrupt matches every error from ParsePrimary: the bytes are not a valid
+// primary key.
+var ErrCorrupt = errors.New("keys: corrupt key")
 
 // PrefixLen is the size of db, store and space in bytes.
 const PrefixLen = 9
@@ -81,4 +87,60 @@ func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte) {
 		end = AppendEnc(AppendPrefix(nil, db, store, SpacePrimary), to)
 	}
 	return start, end
+}
+
+// Primary holds the parts of a primary key.
+type Primary struct {
+	DB, Store uint32
+	UserKey   []byte // a copy: it does not share memory with the parsed bytes
+	LSN       uint64
+}
+
+// ParsePrimary splits a key built by AppendPrimary into its parts. Any other
+// input returns an error that matches ErrCorrupt.
+func ParsePrimary(b []byte) (Primary, error) {
+	if len(b) < PrefixLen {
+		return Primary{}, fmt.Errorf("%w: %d bytes, shorter than the prefix", ErrCorrupt, len(b))
+	}
+	if space := b[PrefixLen-1]; space != SpacePrimary {
+		return Primary{}, fmt.Errorf("%w: space %#02x is not primary", ErrCorrupt, space)
+	}
+	userKey, rest, err := parseEnc(b[PrefixLen:])
+	if err != nil {
+		return Primary{}, err
+	}
+	if len(rest) != 8 {
+		return Primary{}, fmt.Errorf("%w: %d bytes after the user key, want 8", ErrCorrupt, len(rest))
+	}
+	return Primary{
+		DB:      binary.BigEndian.Uint32(b),
+		Store:   binary.BigEndian.Uint32(b[4:]),
+		UserKey: userKey,
+		LSN:     ^binary.BigEndian.Uint64(rest),
+	}, nil
+}
+
+// parseEnc reverses AppendEnc: it returns the user key and the bytes after the
+// end mark.
+func parseEnc(b []byte) (userKey, rest []byte, err error) {
+	userKey = make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] != 0x00 {
+			userKey = append(userKey, b[i])
+			continue
+		}
+		i++ // the byte after 0x00 says what it means
+		if i == len(b) {
+			break
+		}
+		switch b[i] {
+		case 0x01: // the end mark
+			return userKey, b[i+1:], nil
+		case 0xFF: // a real zero
+			userKey = append(userKey, 0x00)
+		default:
+			return nil, nil, fmt.Errorf("%w: 0x00 followed by %#02x", ErrCorrupt, b[i])
+		}
+	}
+	return nil, nil, fmt.Errorf("%w: no end mark", ErrCorrupt)
 }
