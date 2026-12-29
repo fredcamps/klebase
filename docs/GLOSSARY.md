@@ -621,6 +621,17 @@ it by hand (promote); automatic failover needs consensus.
 **Raft (consensus).** A protocol that lets several nodes agree on one log even
 when some fail. A stretch goal for automatic failover (M7).
 
+**Data plane.** The part of a system that handles the users' data: every read,
+write or message goes through it, so it must be fast.
+*Example:* in the planned broker, `Publish`, `Fetch` and the partition logs.
+
+**Control plane.** The part that decides how the work is organized: which
+topics exist, where each partition lives, who leads it. It changes rarely, but
+its decisions must be correct, so this is where consensus is worth its cost.
+*Example:* the planned broker's meta log; with several machines (future work),
+one Raft group would hold this metadata, while messages are copied without
+Raft. In Kafka it is KRaft; in Kubernetes, the API server and etcd.
+
 **`FetchCheckpoint`.** The RPC a replica uses to download a checkpoint when it
 re-seeds. It needs the replica token.
 
