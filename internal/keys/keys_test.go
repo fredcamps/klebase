@@ -144,7 +144,7 @@ func TestStoreRange(t *testing.T) {
 
 				for _, s := range stores {
 					start, end := keys.StoreRange(s.db, s.store)
-					inside := bytes.Compare(start, key) <= 0 && bytes.Compare(key, end) < 0
+					inside := inRange(key, start, end)
 					if want := s == own; inside != want {
 						t.Fatalf("seed %d: key % x in StoreRange(%d, %d) = %v, want %v",
 							seed, key, s.db, s.store, inside, want)
@@ -182,6 +182,38 @@ func TestVersionSeek(t *testing.T) {
 			t.Errorf("seek at LSN %d landed on index %d, want key % x", tc.x, i, tc.want)
 		}
 	}
+}
+
+// TestUserKeyRange checks K6: the range holds exactly the versions of the user
+// keys in [from, to), and an empty to means no upper limit.
+func TestUserKeyRange(t *testing.T) {
+	const seed = 4
+	r := rand.New(simrand.NewChaCha8(seed))
+	lsns := []uint64{1, math.MaxUint64}
+
+	for range 10_000 {
+		from, to, u := randomKey(r), randomKey(r), randomKey(r)
+		start, end := keys.UserKeyRange(1, 2, from, to)
+
+		want := bytes.Compare(from, u) <= 0 && (len(to) == 0 || bytes.Compare(u, to) < 0)
+		for _, lsn := range lsns {
+			key := keys.AppendPrimary(nil, 1, 2, u, lsn)
+			if got := inRange(key, start, end); got != want {
+				t.Fatalf("seed %d: %q in [%q, %q) = %v, want %v", seed, u, from, to, got, want)
+			}
+		}
+
+		// Without a limit, the range still ends before the secondary keys.
+		secondary := keys.AppendPrefix(nil, 1, 2, keys.SpaceSecondary)
+		if inRange(secondary, start, end) {
+			t.Fatalf("seed %d: secondary key in [%q, %q)", seed, from, to)
+		}
+	}
+}
+
+// inRange reports whether start <= key < end.
+func inRange(key, start, end []byte) bool {
+	return bytes.Compare(start, key) <= 0 && bytes.Compare(key, end) < 0
 }
 
 // BenchmarkAppendPrimary shows the time and allocations of building one key.

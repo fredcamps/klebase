@@ -64,3 +64,21 @@ func StoreRange(db, store uint32) (start, end []byte) {
 func VersionSeek(db, store uint32, userKey []byte, x uint64) []byte {
 	return AppendPrimary(nil, db, store, userKey, x)
 }
+
+// PrimaryRange returns the range [start, end) of the primary keys of one store.
+func PrimaryRange(db, store uint32) (start, end []byte) {
+	return AppendPrefix(nil, db, store, SpacePrimary),
+		AppendPrefix(nil, db, store, SpacePrimary+1)
+}
+
+// UserKeyRange returns the range [start, end) that holds every version of the
+// user keys u with from <= u < to. An empty or nil to means no upper limit;
+// otherwise, if from >= to, no key is in the range.
+func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte) {
+	start, end = PrimaryRange(db, store)
+	start = AppendEnc(start, from)
+	if len(to) > 0 {
+		end = AppendEnc(AppendPrefix(nil, db, store, SpacePrimary), to)
+	}
+	return start, end
+}

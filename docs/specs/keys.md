@@ -91,7 +91,8 @@ func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte)
   lands on the newest version of k at or below x, if any (if none, the entry found
   belongs to another key or store; the caller checks).
 - K6. `UserKeyRange(db, store, from, to)` holds exactly the versions of user keys u
-  with `from ≤ u < to`; a nil `to` means "to the end of the primary space".
+  with `from ≤ u < to`; an empty or nil `to` means "to the end of the primary space".
+  If `to` is not empty and `from ≥ to`, the range holds no key.
 - K7. `ParsePrimary` accepts exactly what `AppendPrimary` builds: it returns
   `ErrCorrupt` for a key shorter than the prefix, a space other than 0x01 (0x02 is a
   valid tag but not a primary key; others are unknown), a 0x00 in the user key not
@@ -114,7 +115,7 @@ func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte)
 5. VersionSeek (K5): for versions of k at LSNs {5, 10, 20}, seeking x = 4, 5, 9, 10,
    25 lands on none, 5, 5, 10, 20, checked against a sorted list.
 6. UserKeyRange (K6): over random keys, the range holds exactly the keys in
-   [from, to); nil `to` runs to the end of the store's primary space.
+   [from, to); empty `to` runs to the end of the store's primary space.
 7. Round trip (K7): `ParsePrimary(AppendPrimary(...))` returns the same fields, and
    the user key does not alias the input.
 8. Rejections (K7): each case of K7 is `ErrCorrupt`, built by editing one field of a
@@ -129,3 +130,6 @@ func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte)
   layout.
 - K-D3 (accepted): `StoreRange` ends at `db ‖ store ‖ 0xFF`, not at the next store, so
   the last store needs no carry and `end` is never nil. `0xFF` is never a space tag.
+- K-D4 (accepted): an empty `to` means no limit, like nil, because Go code confuses the
+  two easily and "keys before the empty key" is never useful. A range delete must
+  check for an empty `to` itself.
