@@ -126,6 +126,34 @@ func TestAppendPrimaryOrder(t *testing.T) {
 	}
 }
 
+// TestStoreRange checks K4: a key is inside the range of its own store and
+// outside the range of every other store.
+func TestStoreRange(t *testing.T) {
+	const seed = 3
+	r := rand.New(simrand.NewChaCha8(seed))
+	const last = math.MaxUint32
+	stores := []struct{ db, store uint32 }{{0, 0}, {0, 1}, {1, 0}, {0, last}, {last, last}}
+	tags := []byte{keys.SpacePrimary, keys.SpaceSecondary} // add every new tag here
+
+	for range 1_000 {
+		for _, own := range stores {
+			for _, tag := range tags {
+				key := keys.AppendPrefix(nil, own.db, own.store, tag)
+				key = keys.AppendEnc(key, randomKey(r))
+
+				for _, s := range stores {
+					start, end := keys.StoreRange(s.db, s.store)
+					inside := bytes.Compare(start, key) <= 0 && bytes.Compare(key, end) < 0
+					if want := s == own; inside != want {
+						t.Fatalf("seed %d: key % x in StoreRange(%d, %d) = %v, want %v",
+							seed, key, s.db, s.store, inside, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 // BenchmarkAppendPrimary shows the time and allocations of building one key.
 func BenchmarkAppendPrimary(b *testing.B) {
 	cases := map[string][]byte{

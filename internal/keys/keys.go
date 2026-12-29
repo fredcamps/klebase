@@ -15,6 +15,10 @@ const (
 	SpaceSecondary byte = 0x02 // M5+
 )
 
+// spaceEnd is greater than every space tag, so it ends a store's range. It must
+// never become a tag.
+const spaceEnd byte = 0xFF
+
 // AppendEnc appends the order-preserving encoding of userKey to dst and
 // returns the extended slice.
 func AppendEnc(dst, userKey []byte) []byte {
@@ -44,4 +48,12 @@ func AppendPrimary(dst []byte, db, store uint32, userKey []byte, lsn uint64) []b
 	dst = AppendPrefix(dst, db, store, SpacePrimary)
 	dst = AppendEnc(dst, userKey)
 	return binary.BigEndian.AppendUint64(dst, ^lsn)
+}
+
+// StoreRange returns the range [start, end) that holds every key of one store
+// and no key of any other store.
+func StoreRange(db, store uint32) (start, end []byte) {
+	start = binary.BigEndian.AppendUint32(nil, db)
+	start = binary.BigEndian.AppendUint32(start, store)
+	return start, AppendPrefix(nil, db, store, spaceEnd)
 }

@@ -127,3 +127,5 @@ func UserKeyRange(db, store uint32, from, to []byte) (start, end []byte)
   one buffer per key on the hot path.
 - K-D2 (proposed): keys knows nothing of value tags; mvcc owns the stored value
   layout.
+- K-D3 (accepted): `StoreRange` ends at `db ‖ store ‖ 0xFF`, not at the next store, so
+  the last store needs no carry and `end` is never nil. `0xFF` is never a space tag.
