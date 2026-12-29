@@ -2,6 +2,8 @@ package keys_test
 
 import (
 	"bytes"
+	"cmp"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -83,5 +85,59 @@ func TestAppendEncRandomPairs(t *testing.T) {
 		if !bytes.Equal(a, b) && bytes.HasPrefix(eb, ea) {
 			t.Fatalf("seed %d: enc(%q) = % x is a prefix of enc(%q) = % x", seed, a, ea, b, eb)
 		}
+	}
+}
+
+// TestAppendPrimaryExample pins the exact bytes of one primary key.
+func TestAppendPrimaryExample(t *testing.T) {
+	got := keys.AppendPrimary(nil, 1, 2, []byte("a"), 5)
+	want := []byte{
+		0, 0, 0, 1, // db
+		0, 0, 0, 2, // store
+		0x01,             // space: primary
+		0x61, 0x00, 0x01, // enc("a")
+		0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFA, // ^5
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("AppendPrimary = % x, want % x", got, want)
+	}
+}
+
+// TestAppendPrimaryOrder checks K3: user key ascending, then newest LSN first.
+func TestAppendPrimaryOrder(t *testing.T) {
+	const seed = 2
+	r := rand.New(simrand.NewChaCha8(seed))
+	lsns := []uint64{1, 2, 255, 256, math.MaxUint64}
+
+	for range 10_000 {
+		a, b := randomKey(r), randomKey(r)
+		la, lb := lsns[r.IntN(len(lsns))], lsns[r.IntN(len(lsns))]
+
+		want := bytes.Compare(a, b)
+		if want == 0 {
+			want = cmp.Compare(lb, la) // swapped: the bigger LSN comes first
+		}
+		pa := keys.AppendPrimary(nil, 1, 2, a, la)
+		pb := keys.AppendPrimary(nil, 1, 2, b, lb)
+		if got := bytes.Compare(pa, pb); got != want {
+			t.Fatalf("seed %d: (%q, %d) vs (%q, %d): got %d, want %d",
+				seed, a, la, b, lb, got, want)
+		}
+	}
+}
+
+// BenchmarkAppendPrimary shows the time and allocations of building one key.
+func BenchmarkAppendPrimary(b *testing.B) {
+	cases := map[string][]byte{
+		"text":  []byte("user:0000000042"),
+		"zeros": make([]byte, 16),
+	}
+	for name, key := range cases {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				keys.AppendPrimary(nil, 1, 2, key, 5)
+			}
+		})
 	}
 }

@@ -1,5 +1,20 @@
 package keys
 
+import (
+	"bytes"
+	"encoding/binary"
+	"slices"
+)
+
+// PrefixLen is the size of db, store and space in bytes.
+const PrefixLen = 9
+
+// The space tag separates the kinds of keys inside one store.
+const (
+	SpacePrimary   byte = 0x01
+	SpaceSecondary byte = 0x02 // M5+
+)
+
 // AppendEnc appends the order-preserving encoding of userKey to dst and
 // returns the extended slice.
 func AppendEnc(dst, userKey []byte) []byte {
@@ -11,4 +26,22 @@ func AppendEnc(dst, userKey []byte) []byte {
 		}
 	}
 	return append(dst, 0x00, 0x01)
+}
+
+// AppendPrefix appends db, store and space to dst: 9 bytes, big-endian. It does
+// not check space; ParsePrimary rejects unknown tags.
+func AppendPrefix(dst []byte, db, store uint32, space byte) []byte {
+	dst = binary.BigEndian.AppendUint32(dst, db)
+	dst = binary.BigEndian.AppendUint32(dst, store)
+	return append(dst, space)
+}
+
+// AppendPrimary appends the primary key of one version of userKey to dst. The
+// LSN is inverted, so newer versions of a key sort first.
+func AppendPrimary(dst []byte, db, store uint32, userKey []byte, lsn uint64) []byte {
+	size := PrefixLen + len(userKey) + bytes.Count(userKey, []byte{0x00}) + 2 + 8
+	dst = slices.Grow(dst, size) // 2 = end mark, 8 = LSN
+	dst = AppendPrefix(dst, db, store, SpacePrimary)
+	dst = AppendEnc(dst, userKey)
+	return binary.BigEndian.AppendUint64(dst, ^lsn)
 }
