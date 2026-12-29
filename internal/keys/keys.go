@@ -57,3 +57,10 @@ func StoreRange(db, store uint32) (start, end []byte) {
 	start = binary.BigEndian.AppendUint32(start, store)
 	return start, AppendPrefix(nil, db, store, spaceEnd)
 }
+
+// VersionSeek returns the key to seek to when reading userKey at LSN x: the
+// first key at or after it is the newest version of userKey with LSN <= x, if
+// there is one. If not, it belongs to another key or store; the caller checks.
+func VersionSeek(db, store uint32, userKey []byte, x uint64) []byte {
+	return AppendPrimary(nil, db, store, userKey, x)
+}

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/fredcamps/klebase/internal/keys"
@@ -150,6 +151,35 @@ func TestStoreRange(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestVersionSeek checks K5: a seek lands on the newest version at or below x.
+func TestVersionSeek(t *testing.T) {
+	userKey := []byte("k")
+	var tree [][]byte // sorted, like the leaves of the tree
+	for _, lsn := range []uint64{20, 10, 5} {
+		tree = append(tree, keys.AppendPrimary(nil, 1, 2, userKey, lsn))
+	}
+	next := keys.AppendPrimary(nil, 1, 2, []byte("l"), 1) // the next user key
+	tree = append(tree, next)
+
+	cases := []struct {
+		x    uint64
+		want []byte
+	}{
+		{x: 4, want: next}, // no version of k is old enough
+		{x: 5, want: tree[2]},
+		{x: 9, want: tree[2]},
+		{x: 10, want: tree[1]},
+		{x: 25, want: tree[0]},
+	}
+	for _, tc := range cases {
+		seek := keys.VersionSeek(1, 2, userKey, tc.x)
+		i, _ := slices.BinarySearchFunc(tree, seek, bytes.Compare)
+		if i == len(tree) || !bytes.Equal(tree[i], tc.want) {
+			t.Errorf("seek at LSN %d landed on index %d, want key % x", tc.x, i, tc.want)
 		}
 	}
 }
