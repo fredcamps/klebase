@@ -73,7 +73,8 @@ nothing valid after it. The log cannot tell "was never fully written" from
 syncs once per commit; a second synced commit pointer could tell them apart,
 at the cost of a second fsync per group. The design documents this
 limit instead of claiming to detect it; the replica can still hold the
-frame (known issue 9).
+frame (known issue 9). The same happens if every frame from some point to the
+end is damaged: no valid frame follows, so all of them are truncated.
 </details>
 
 ### 6. Why does the frame CRC include the segment id, and what does it cost the replica? (M1)
@@ -1033,4 +1034,23 @@ The simulation is deterministic and the seeds are always 0 to 9,999, so a
 nightly run of unchanged code repeats the same tests. All of them take a few
 seconds without the race detector, so a push finds the bug that it caused.
 Finding new bugs at night would need new seeds each night.
+</details>
+
+### 97. How do you simulate a disk that damages data by itself? (M2, specs/sim-memfs.md › R13)
+<details><summary>Answer</summary>
+
+`MemFS.FlipBit` changes one bit, with no crash and no error. The test chooses
+the bit, so it knows what was damaged and can check the exact result. A random
+flip inside `PowerLoss` would hide the place, and its extra random choices
+would change what every existing seed does.
+</details>
+
+### 98. How did breaking your own code improve a test? (M2, internal/sim)
+<details><summary>Answer</summary>
+
+MemFS keeps two copies of a file: what reads see, and what is safely on disk. A
+broken `FlipBit` that changed only the first copy still passed the test,
+because a power loss normally rebuilds synced bytes from that copy. The copies
+differ when a power loss undoes an unsynced Truncate, so a second test covers
+that case: the old bytes must come back damaged.
 </details>

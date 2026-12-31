@@ -105,7 +105,8 @@ the first 4 KiB is on disk and the rest reads as zeros.
 
 **Bit flip.** A single bit on disk changes by itself (worn media, cosmic
 rays, firmware bugs). A checksum detects it.
-*Example:* the byte `0x41` ("A") silently becomes `0x43` ("C").
+*Example:* the byte `0x41` ("A") silently becomes `0x43` ("C"). In tests,
+`MemFS.FlipBit` does this on purpose.
 
 **fsyncgate.** A 2018 discovery (from PostgreSQL) that after a failed fsync
 Linux marks the pages "clean", so a later fsync succeeds without writing
@@ -713,8 +714,18 @@ versions) that the real one is compared with.
 answer.
 
 **Fuzzing.** Feeding a function millions of random inputs to find crashes.
+Go changes the starting examples (`f.Add`) and keeps inputs that reach new code.
 *Example:* `go test -fuzz` throws random bytes at the frame decoder; it must
 return an error, never panic.
+
+**Round-trip check.** A test rule for a decoder: anything it accepts must
+encode back to the same bytes. It finds wrong answers, not only crashes.
+*Example:* a decoder that ignores extra bytes at the end never crashes, but
+`FuzzDecodeFrame` fails, because the bytes encoded again are shorter.
+
+**Import rules (`depguard`).** A linter check of which packages may import
+which, so the layers stay separate.
+*Example:* if `internal/btree` imports `internal/mvcc`, the lint step fails.
 
 ---
 
