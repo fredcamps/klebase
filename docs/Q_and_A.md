@@ -936,3 +936,42 @@ as the key and the encoded columns as the value, as CockroachDB and TiDB do.
 The cost is that a value is opaque bytes: the server cannot read or update
 one column, so changing one field rewrites the whole value.
 </details>
+
+### 87. Why remove empty nodes but not merge small ones? (M2, specs/btree.md › T4)
+<details><summary>Answer</summary>
+
+Removing an empty node is almost free: the parent is copied on every delete
+anyway, so the copy leaves the child out. Merging must also read and copy a
+neighbour and handle many more cases. The cost is that nodes with one or two
+keys can stay after many deletes, which wastes some memory. If that became a
+problem, I would measure it first and then add merging.
+</details>
+
+### 88. Why do the leaves have no link to the next leaf? (M2, specs/btree.md)
+<details><summary>Answer</summary>
+
+Many B+trees link the leaves for scans. With copy-on-write, copying one leaf
+would force a change to the link in the leaf before it, so that leaf must be
+copied too, then the one before it, and so on. Instead, the iterator keeps
+its path from the root: when a leaf ends, it goes up to the parent and down
+into the next child.
+</details>
+
+### 89. Why 64 entries per node? (M2, specs/btree.md › T-D1)
+<details><summary>Answer</summary>
+
+Every write copies one node per level. Bigger nodes give fewer levels but more
+bytes to copy. In a small model with a million keys, 64 needed 4 levels, one
+less than 32, and copied half as much as 128. On disk (M6) the page size will
+decide this, not a fixed count.
+</details>
+
+### 90. How do you test a copy-on-write tree? (M2, internal/btree)
+<details><summary>Answer</summary>
+
+Random puts and deletes run on the tree and on a plain Go map, and the two must
+match. After every Apply a checker verifies the order, the node sizes and that
+all leaves have the same depth. Old snapshots are kept and compared again at the
+end, which catches any change to a shared node. Tests also use nodes of 4
+entries, so splits happen all the time.
+</details>
