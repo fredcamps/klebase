@@ -385,7 +385,8 @@ both built on it.
 
 **Node split / fan-out / underfull node.** Fan-out is how many children a node
 has. When a node is full it splits in two. An underfull node is one left
-small after deletes; Klebase allows them instead of merging nodes.
+small after deletes; Klebase does not merge them, but removes a node that
+becomes empty.
 
 **Persistent data structure.** A structure where every change produces a new
 version and old versions stay usable. Klebase's copy-on-write tree is one.

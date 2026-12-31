@@ -634,7 +634,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
      library only): engine.Snapshot =
      Get(ctx, k) · Seek(ctx, k) → raw ordered iterator (checks ctx every 64 raw entries; Get takes
      ctx for one signature but, in memory, need not check it) · Release() ·
-     Apply([]Mutation) → new engine.Snapshot (pure: publishes nothing). DurableLSN() waits
+     Apply([]Mutation) → (new engine.Snapshot, error) (pure: publishes nothing). DurableLSN() waits
      for Stage 2
    • internal/btree implements engine.Snapshot as an MVCC-unaware ordered byte map;
      btree.Empty() returns the first snapshot
