@@ -278,9 +278,9 @@ reading at 950 returns "Anna", reading at 1001 returns "Ana".
 
 Deliverables
 - [x] Carried over from M1: fuzz test for the WAL frame decoder (`go test -fuzz`)
-- [ ] Carried over from M1: CI runs a few hundred crash-loop seeds on every push and
-      10,000 nightly (the first crash loop passes in M1), a short fuzz run, the `go list`
-      import check and a job timeout
+- [x] Carried over from M1: CI runs 10,000 crash-loop seeds on every push (the first
+      crash loop passes in M1), a short fuzz run, the import check (`depguard`) and a
+      job timeout
 - [x] Order-preserving key encoding (`enc()`) in `internal/keys` with `db_id u32 ‖ store_id u32`
       prefixes, newest-version-first ordering (index keys wait for M5+)
 - [x] Key-space tag byte after the store prefix (0x01 primary, 0x02 secondary);
@@ -310,7 +310,7 @@ Done when
 - Encoding tests prove `enc("a") < enc("ab") < enc("b")` and correct handling of `0x00`
 - Encoding tests prove no key of one store sorts inside another store's range
 - Get and RangeScan tests run only through the `mvcc.Snapshot` interface
-- Imports follow the dependency rules in ARCHITECTURE.md (`go list -f '{{.Imports}}'` check in CI)
+- Imports follow the dependency rules in ARCHITECTURE.md (`depguard` check in CI)
 
 Concepts to study first
 - B+tree vs B-tree; node fan-out; split and merge

@@ -37,8 +37,7 @@ it as primary.
 
 Everything that touches the disk, the clock or the network goes through
 `internal/sim`. Tests swap in a fake that can crash at any point, so 10,000
-random crash scenarios can run, and be replayed exactly, in CI (a few hundred
-on every push, all 10,000 nightly).
+random crash scenarios can run, and be replayed exactly, in CI on every push.
 
 ### Example 1: a write, step by step
 
@@ -847,7 +846,7 @@ Rules: only `cmd/klebase` imports `server`; `wal` and `btree` never import `cata
 never imports `internal/`. External dependencies (Connect-RPC, protobuf,
 `prometheus/client_golang`) live only in `internal/server`, `gen/` and `pkg/client`; the
 storage engine uses the standard library only. The table
-lists direct imports (checked with `go list -f '{{.Imports}}'`). Deployment files
+lists direct imports (checked by `depguard` in `.golangci.yml`). Deployment files
 (Dockerfile, compose, Kubernetes manifests) live in `deploy/`, outside the Go packages; see
 [DEPLOYMENT.md](DEPLOYMENT.md).
 

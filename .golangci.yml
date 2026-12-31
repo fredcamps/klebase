@@ -1,5 +1,49 @@
 version: "2"
 linters:
+  enable:
+    - depguard
   settings:
     errcheck:
       check-blank: true
+    # The import rules of docs/ARCHITECTURE.md, "Packages and dependency rules".
+    # Add a rule here with each new package. Tests may import more. A name ending
+    # in $ matches only that package.
+    depguard:
+      rules:
+        standard-library-only:
+          list-mode: strict
+          files:
+            - "**/internal/engine/*.go"
+            - "**/internal/keys/*.go"
+            - "**/internal/record/*.go"
+            - "**/pkg/simrand/*.go"
+            - "!$test"
+          allow:
+            - $gostd
+        btree:
+          list-mode: strict
+          files: ["**/internal/btree/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/internal/engine$
+        mvcc:
+          list-mode: strict
+          files: ["**/internal/mvcc/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/internal/engine$
+            - github.com/fredcamps/klebase/internal/keys$
+            - github.com/fredcamps/klebase/internal/record$
+        sim:
+          list-mode: strict
+          files: ["**/internal/sim/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/pkg/simrand$
+        wal:
+          list-mode: strict
+          files: ["**/internal/wal/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/internal/record$
+            - github.com/fredcamps/klebase/internal/sim$
