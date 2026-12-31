@@ -171,6 +171,28 @@ func (m *MemFS) Restart() error {
 	return nil
 }
 
+// FlipBit simulates a disk that changes one bit by itself: it flips bit bit%8 (0 is
+// the lowest) of byte bit/8 of the named file. Reads see the damage at once, and
+// damage to a synced byte survives a power loss. Open handles stay valid, and it
+// draws no random numbers (spec R13).
+func (m *MemFS) FlipBit(name string, bit int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.files[name]
+	if !ok {
+		return &fs.PathError{Op: "flip bit", Path: name, Err: fs.ErrNotExist}
+	}
+	if bit < 0 || bit/8 >= int64(len(f.data)) {
+		return &fs.PathError{Op: "flip bit", Path: name, Err: fs.ErrInvalid}
+	}
+	off, mask := bit/8, byte(1)<<(bit%8)
+	f.data[off] ^= mask
+	if off < int64(len(f.durable)) {
+		f.durable[off] ^= mask
+	}
+	return nil
+}
+
 // SetFaults installs h, which is asked before every Write and Sync; nil removes it.
 func (m *MemFS) SetFaults(h FaultHook) {
 	m.mu.Lock()
