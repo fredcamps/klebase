@@ -65,6 +65,35 @@ func (n *node) putLeaf(key, value []byte) *node {
 	return next
 }
 
+// remove returns a copy of n without key, or nil if nothing is left in it. If
+// key is not there it returns n itself, so nothing is copied.
+func (n *node) remove(key []byte) *node {
+	if n.children == nil {
+		i, found := slices.BinarySearchFunc(n.keys, key, bytes.Compare)
+		if !found {
+			return n
+		}
+		if len(n.keys) == 1 {
+			return nil
+		}
+		return &node{keys: removeAt(n.keys, i), values: removeAt(n.values, i)}
+	}
+	i := n.childIndex(key)
+	child := n.children[i].remove(key)
+	switch {
+	case child == n.children[i]:
+		return n
+	case child != nil:
+		next := &node{keys: n.keys, children: slices.Clone(n.children)}
+		next.children[i] = child
+		return next
+	case len(n.children) == 1:
+		return nil
+	default: // the child is empty: drop it and the key that separated it
+		return &node{keys: removeAt(n.keys, max(i-1, 0)), children: removeAt(n.children, i)}
+	}
+}
+
 // split cuts n into two halves if it is over maxLen. The halves are copies, so
 // neither keeps the other's bytes in memory.
 func (n *node) split(maxLen int) (left, right *node, sep []byte) {
@@ -93,4 +122,12 @@ func insertAt[T any](s []T, i int, v T) []T {
 	out = append(out, s[:i]...)
 	out = append(out, v)
 	return append(out, s[i:]...)
+}
+
+// removeAt returns a new slice without the element at position i; s does not
+// change.
+func removeAt[T any](s []T, i int) []T {
+	out := make([]T, 0, len(s)-1)
+	out = append(out, s[:i]...)
+	return append(out, s[i+1:]...)
 }

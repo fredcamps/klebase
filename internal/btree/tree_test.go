@@ -11,9 +11,9 @@ import (
 	"github.com/fredcamps/klebase/pkg/simrand"
 )
 
-// TestPutMatchesModel checks criteria 2, 3 and 4 for puts: after every Apply the
-// tree is well formed and equal to a map, and old snapshots never change.
-func TestPutMatchesModel(t *testing.T) {
+// TestApplyMatchesModel checks criteria 2, 3 and 4: after every Apply the tree is
+// well formed, it ends equal to a map, and old snapshots never change.
+func TestApplyMatchesModel(t *testing.T) {
 	for _, maxLen := range []int{4, maxNodeLen} {
 		for seed := range uint64(10) {
 			t.Run(fmt.Sprintf("max %d seed %d", maxLen, seed), func(t *testing.T) {
@@ -33,6 +33,11 @@ func TestPutMatchesModel(t *testing.T) {
 					var muts []engine.Mutation
 					for range 1 + r.IntN(8) {
 						key := fmt.Sprint(r.IntN(maxLen * 100))
+						if r.IntN(3) == 0 {
+							muts = append(muts, engine.Mutation{Key: []byte(key), Delete: true})
+							delete(model, key)
+							continue
+						}
 						value := fmt.Sprint(r.Uint32())
 						muts = append(muts, engine.Mutation{Key: []byte(key), Value: []byte(value)})
 						model[key] = value
@@ -47,6 +52,36 @@ func TestPutMatchesModel(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestDeleteEverything checks criterion 5: deleting all keys in random order keeps
+// the tree well formed and ends with an empty tree.
+func TestDeleteEverything(t *testing.T) {
+	for _, maxLen := range []int{4, maxNodeLen} {
+		t.Run(fmt.Sprintf("max %d", maxLen), func(t *testing.T) {
+			r := rand.New(simrand.NewChaCha8(1))
+			tr := newTree(maxLen)
+			order := r.Perm(maxLen * 50)
+			for _, i := range order {
+				tr = apply(t, tr, engine.Mutation{Key: fmt.Append(nil, i)})
+			}
+			full := tr
+			r.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+			for left, i := range order {
+				tr = apply(t, tr, engine.Mutation{Key: fmt.Append(nil, i), Delete: true})
+				checkShape(t, tr)
+				if _, ok := tr.root.find(fmt.Append(nil, i)); ok {
+					t.Fatalf("key %d is still there after %d deletes", i, left+1)
+				}
+			}
+			if len(tr.root.keys) != 0 || tr.root.children != nil {
+				t.Errorf("root still has %d keys and %d children", len(tr.root.keys), len(tr.root.children))
+			}
+			if again := apply(t, full, engine.Mutation{Key: []byte("missing"), Delete: true}); again.root != full.root {
+				t.Error("deleting a missing key copied nodes")
+			}
+		})
 	}
 }
 
