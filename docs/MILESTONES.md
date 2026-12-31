@@ -451,6 +451,8 @@ Deliverables
       Commit as one Batch with `unmodified_since(read_lsn)` on every key read or written
 - [ ] SDK `Insert(k, v)` = `Put` + `must_not_exist(k)` (`ABORTED` if the key exists);
       `Put` stays an upsert
+- [ ] SDK prefix scan (`ScanPrefix`), with a short guide to key design (separators,
+      fixed-length numbers)
 - [ ] Replica publishes `gc_horizon` only from applied `SetHorizon` ops
 - [ ] Resolve known design issues 9, 11–14, 19, 23, 24, 28, 30, 33–35, 37–40, 44 (replica), 48, 50, 54 and 55 in ARCHITECTURE.md before coding
 
