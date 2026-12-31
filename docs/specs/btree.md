@@ -74,3 +74,5 @@ func Empty() engine.Snapshot
 - T-D3 (accepted): share bytes; mvcc already builds a new slice for each value.
 - T-D4 (accepted): Apply returns an error. In memory it is always nil, but in M6 the tree
   reads pages from disk, and callers will not have to change.
+- T-D5 (accepted): a split copies both halves, so neither keeps the other's old values
+  in memory.
