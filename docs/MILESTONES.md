@@ -281,27 +281,27 @@ Deliverables
 - [ ] Carried over from M1: CI runs a few hundred crash-loop seeds on every push and
       10,000 nightly (the first crash loop passes in M1), a short fuzz run, the `go list`
       import check and a job timeout
-- [ ] Order-preserving key encoding (`enc()`) in `internal/keys` with `db_id u32 ‖ store_id u32`
+- [x] Order-preserving key encoding (`enc()`) in `internal/keys` with `db_id u32 ‖ store_id u32`
       prefixes, newest-version-first ordering (index keys wait for M5+)
-- [ ] Key-space tag byte after the store prefix (0x01 primary, 0x02 secondary);
+- [x] Key-space tag byte after the store prefix (0x01 primary, 0x02 secondary);
       an unknown tag is `ErrCorrupt`
-- [ ] `internal/engine`: the `engine.Snapshot` interface plus `Mutation` and iterator
+- [x] `internal/engine`: the `engine.Snapshot` interface plus `Mutation` and iterator
       types (Get, Seek, Release, pure Apply returning a new Snapshot); `internal/btree` implements it; nothing
       outside `internal/btree` touches a node
-- [ ] `internal/mvcc` on top: visibility at X, `mvcc.Snapshot` (Get(ctx), Scan(ctx), LSN,
+- [x] `internal/mvcc` on top: visibility at X, `mvcc.Snapshot` (Get(ctx), Scan(ctx), LSN,
       GCHorizon, Release)
-- [ ] `internal/mvcc` publishes `{engine snapshot, lsn, gc_horizon}` as one immutable value
+- [x] `internal/mvcc` publishes `{engine snapshot, lsn, gc_horizon}` as one immutable value
       through its one `atomic.Pointer`, and owns `Apply(group)` (shared later by recovery
       and the replica); `gc_horizon` stays 0 until M3
-- [ ] Stored values carry a tag byte: 0x01 live, 0x00 tombstone; `Put(K, "")` ≠ `Delete(K)`
-- [ ] B+tree insert, point lookup, range scan; node split
-- [ ] Copy-on-write path copying
-- [ ] Visibility rule: first version of K with `begin_lsn ≤ X`; tombstones
-- [ ] Each snapshot records its `gc_horizon` (0 until M3); reads above its LSN return a distinct "not yet" error (mapped to RPC codes in M4a)
-- [ ] The engine iterator behind Scan checks `ctx` every 64 raw entries (versions
+- [x] Stored values carry a tag byte: 0x01 live, 0x00 tombstone; `Put(K, "")` ≠ `Delete(K)`
+- [x] B+tree insert, point lookup, range scan; node split
+- [x] Copy-on-write path copying
+- [x] Visibility rule: first version of K with `begin_lsn ≤ X`; tombstones
+- [x] Each snapshot records its `gc_horizon` (0 until M3); reads above its LSN return a distinct "not yet" error (mapped to RPC codes in M4a)
+- [x] The engine iterator behind Scan checks `ctx` every 64 raw entries (versions
       included) and stops with `ctx.Err()`; Get takes `ctx` but need not check it; the reader registry waits for M6
-- [ ] All integers in keys big-endian
-- [ ] Reference model (map of versions) for tests
+- [x] All integers in keys big-endian
+- [x] Reference model (map of versions) for tests
 
 Done when
 - Fuzzing the WAL frame decoder finds no panic

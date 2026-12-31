@@ -1,6 +1,6 @@
 # Spec: internal/mvcc, versions and snapshot reads (M2)
 
-Status: draft · Milestone: M2 · Source: docs/ARCHITECTURE.md "Engine and MVCC layers",
+Status: implemented · Milestone: M2 · Source: docs/ARCHITECTURE.md "Engine and MVCC layers",
 "Visibility", "Reads and deadlines"
 
 ## Goal
