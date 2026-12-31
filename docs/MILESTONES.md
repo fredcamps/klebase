@@ -168,7 +168,7 @@ Deliverables
       Sync survive as any subset of their pages, in any order, each possibly garbled;
       a page shared with synced bytes loses or garbles only the bytes past the synced
       size; fsync can fail and a write can fail or be short (returns an error; the log
-      is poisoned); crash at any operation; bit flips (deferred to M2, 2026-12-27:
+      is poisoned); crash at any operation; bit flips (moved to M2, 2026-12-27:
       M1 tests flip bytes through the FS API); 4 KiB pages; a process restart
       (kill -9, injected only when no Sync has failed since the last simulated power loss)
       is modelled separately from a power loss: unsynced bytes stay readable after a restart but are still not durable;
@@ -281,6 +281,7 @@ Deliverables
 - [x] Carried over from M1: CI runs 10,000 crash-loop seeds on every push (the first
       crash loop passes in M1), a short fuzz run, the import check (`depguard`) and a
       job timeout
+- [ ] Carried over from M1: `MemFS.FlipBit`, and a crash test that flips one bit
 - [x] Order-preserving key encoding (`enc()`) in `internal/keys` with `db_id u32 ‖ store_id u32`
       prefixes, newest-version-first ordering (index keys wait for M5+)
 - [x] Key-space tag byte after the store prefix (0x01 primary, 0x02 secondary);
@@ -305,6 +306,8 @@ Deliverables
 
 Done when
 - Fuzzing the WAL frame decoder finds no panic
+- After random crashes and one bit flip, recovery returns `ErrCorrupt` or the exact
+  groups expected; only a flip in the last valid frame drops a group without an error
 - Get and RangeScan at any X match the reference model over thousands of seeds
 - Concurrent readers run under `go test -race` with a writer, with no locks on reads
 - Encoding tests prove `enc("a") < enc("ab") < enc("b")` and correct handling of `0x00`

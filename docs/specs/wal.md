@@ -26,8 +26,8 @@ Needs from `internal/sim` (each a small spec change to `docs/specs/sim-memfs.md`
 first, in the step that uses it):
 - `FS.List() ([]string, error)`: the names in the directory, sorted (step 3: `Open`
   needs it to find the segment)
-- (MemFS bit flips, R13 in that spec, are deferred to M2: step 4 tests rewrite a
-  segment through the FS API instead)
+- `MemFS.FlipBit` (R13 in that spec, M2): test 21 uses it; step 4 tests rewrite a
+  segment through the FS API instead
 
 ## Terms
 
@@ -141,6 +141,8 @@ Recovery, in this order
 - R10. Limit, documented, not a bug: a bit flip in the last synced frame looks
   exactly like a torn tail and is truncated. No log that syncs once per commit can
   tell them apart; the guarantee covers every other frame.
+  This holds for one damaged frame. If every frame from some point to the end is
+  damaged, no valid frame follows, so all of them are truncated as a torn tail.
 
 ## Acceptance criteria (one test each, written first)
 
@@ -194,9 +196,23 @@ Step 5, the crash loop (MemFS, `KLEBASE_SEEDS` seeds, 200 when unset)
     injected I/O error, after which the loop crashes and recovers again. After each
     successful recovery the model adopts a recovered unacknowledged group.
 
+Step 6, bit flips after crashes (M2, MemFS, `KLEBASE_SEEDS` seeds)
+21. Per seed: build a log with random groups, faults and crashes, as in test 20, end
+    with a crash, flip one random bit of the segment, then `Open`. The place of the
+    bit decides the only accepted result:
+    - a file no longer than its header: a new empty log (R6)
+    - the header of a longer file: `ErrCorrupt` (R3)
+    - a valid frame that is not the last one: `ErrCorrupt` (R5)
+    - the last valid frame: every group before it, and no error (R10)
+    - the torn tail: every group (R5)
+
+    When `Open` returns `ErrCorrupt`, it replays nothing. With 200 seeds or more,
+    every place is hit at least once.
+
 Verification (mutation checks, run by hand, not committed)
 - Removing the Sync in `Append` makes test 20 fail.
 - Removing the Sync in recovery (R8) makes test 20 fail.
+- Removing the resync scan (R5) makes test 21 fail.
 
 ## Decisions
 
@@ -211,3 +227,5 @@ Verification (mutation checks, run by hand, not committed)
 - W6 (decided 2026-12-27): the WAL needs `FS.List` from `internal/sim`, added there
   spec and test first in step 3. MemFS bit flips are not needed in M1: step 4
   tests rewrite a segment through the FS API, and the crash loop has none.
+- W7 (decided 2026-12-31): bit flips get their own test (21), so test 20 keeps its
+  promise that recovery never returns `ErrCorrupt` without a flip.

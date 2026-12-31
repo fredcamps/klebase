@@ -1,6 +1,6 @@
 # Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
-Status: done (2026-12-27) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
+Status: done (2026-12-27), R13 in progress (M2) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
 docs/ARCHITECTURE.md Tier 5
 
 ## Goal
@@ -134,9 +134,11 @@ Faults (D2: a callback)
 - R11. A Sync can fail: it returns the error, and D and L stay unchanged; the bytes
   stay readable but are not durable.
 - R12. A crash (power loss or restart) can be injected before or after any operation.
-- R13. Deferred to M2 (fuzzing), decided 2026-12-27: bit flips in MemFS. M1 tests
-  flip bytes through the FS API instead (read, Remove, Create, write, Sync,
-  SyncDir), and the M1 crash loop has no bit flips.
+- R13 (M2). `MemFS.FlipBit(name, bit)` flips one bit of a file, where `bit` is
+  `8 * byte offset + bit number` and bit 0 is the lowest. It changes what reads see
+  and, where D has that byte, D too, so damage to a synced byte survives a power
+  loss. Open handles stay valid and no random number is drawn. A missing name is
+  `fs.ErrNotExist`; a bit outside the written size W is `fs.ErrInvalid`.
 - R14. All choices come from the seeded Rand: the same seed and the same operations
   give the same bytes after every crash.
 
@@ -187,6 +189,9 @@ Faults (D2: a callback)
 15. List: MemFS lists its names sorted; a create or remove shows before SyncDir;
     after a power loss a name is listed exactly when Open finds it; changing the
     returned slice does not change the next List.
+16. Bit flip: after a Sync, `FlipBit` changes exactly that bit for an open handle, and
+    the change survives a power loss; a second flip restores the byte; a missing name
+    and a bit below 0 or past the end return the errors of R13 and change nothing.
 
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 
@@ -197,3 +202,6 @@ Faults (D2: a callback)
   later be built on it as a helper that returns a hook.
 - D3 (decided 2026-12-26): flat names in one directory in M1.
 - D4 (decided 2026-12-26): per-sector mix, see R2.
+- D5 (decided 2026-12-31): the test chooses the bit (R13), not a random choice inside
+  `PowerLoss`: the test then knows what was damaged and can check the exact result,
+  and the crashes of existing seeds stay the same.
