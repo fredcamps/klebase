@@ -26,10 +26,10 @@ jobs:
           version: v2.16.0
       - name: Test with race detector
         run: go test -race ./...
-      - name: Crash loops with 10,000 seeds
+      - name: Crash loops and model tests with 10,000 seeds
         env:
           KLEBASE_SEEDS: 10000
-        run: go test -count=1 ./internal/wal ./internal/sim
+        run: go test -count=1 ./internal/wal ./internal/sim ./internal/mvcc
       - name: Fuzz the decoders
         run: |
           go test -run '^$' -fuzz '^FuzzParsePrimary$' -fuzztime 20s ./internal/keys

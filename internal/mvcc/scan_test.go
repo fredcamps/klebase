@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/fredcamps/klebase/internal/btree"
@@ -18,13 +20,27 @@ import (
 	"github.com/fredcamps/klebase/pkg/simrand"
 )
 
+// seedCount returns how many seeds a randomized test runs: KLEBASE_SEEDS, or 200.
+func seedCount(t *testing.T) int {
+	t.Helper()
+	v := os.Getenv("KLEBASE_SEEDS")
+	if v == "" {
+		return 200
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		t.Fatalf("KLEBASE_SEEDS=%q: want a positive integer", v)
+	}
+	return n
+}
+
 // history is the reference model: every state the store had, one map per LSN.
 type history []map[string]string
 
 // TestReadsMatchModel checks criterion 3: after random groups, Get and Scan at
 // every LSN give the same answers as the model.
 func TestReadsMatchModel(t *testing.T) {
-	for seed := range uint64(20) {
+	for seed := range uint64(seedCount(t)) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			r := rand.New(simrand.NewChaCha8(seed))
 			d := mvcc.New(btree.Empty())
