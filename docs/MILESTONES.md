@@ -346,7 +346,7 @@ Deliverables
 - [ ] Maintenance tasks (`Task.Step(budget)`): GC and drop sweeps, each with its own
       cursor, ≤ N keys or ~200 µs
 - [ ] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
-- [ ] Copy-on-write delete; no merge (underfull nodes allowed and documented)
+- [x] Copy-on-write delete; empty nodes removed, small nodes not merged (done in M2)
 - [ ] Time index rebuilt from each frame's `commit_unix_ms`, for retention
 - [ ] Add the `SetHorizon` WAL op (type 3, reserved since M1): encode, decode, validate
       (zero ids, alone in its batch); `mvcc.Apply` publishes its horizon and errors on one

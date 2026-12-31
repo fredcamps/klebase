@@ -1,6 +1,6 @@
 # Spec: internal/engine and internal/btree, copy-on-write B+tree (M2)
 
-Status: draft · Milestone: M2 · Source: docs/ARCHITECTURE.md "B+tree", "Engine and MVCC
+Status: implemented · Milestone: M2 · Source: docs/ARCHITECTURE.md "B+tree", "Engine and MVCC
 layers"
 
 ## Goal
