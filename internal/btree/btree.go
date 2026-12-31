@@ -30,8 +30,8 @@ func (t tree) Get(_ context.Context, key []byte) (value []byte, ok bool, err err
 	return value, ok, nil
 }
 
-func (tree) Seek(context.Context, []byte) engine.Iterator {
-	return iterator{}
+func (t tree) Seek(ctx context.Context, key []byte) engine.Iterator {
+	return newIterator(ctx, t.root, key)
 }
 
 func (t tree) Apply(muts []engine.Mutation) (engine.Snapshot, error) {
@@ -49,11 +49,3 @@ func (t tree) Apply(muts []engine.Mutation) (engine.Snapshot, error) {
 }
 
 func (tree) Release() {}
-
-// iterator walks the leaves; with no entries it is finished from the start.
-type iterator struct{}
-
-func (iterator) Next() bool    { return false }
-func (iterator) Key() []byte   { return nil }
-func (iterator) Value() []byte { return nil }
-func (iterator) Err() error    { return nil }
