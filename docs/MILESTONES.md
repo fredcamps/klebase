@@ -281,7 +281,7 @@ Deliverables
 - [x] Carried over from M1: CI runs 10,000 crash-loop seeds on every push (the first
       crash loop passes in M1), a short fuzz run, the import check (`depguard`) and a
       job timeout
-- [ ] Carried over from M1: `MemFS.FlipBit`, and a crash test that flips one bit
+- [x] Carried over from M1: `MemFS.FlipBit`, and a crash test that flips one bit
 - [x] Order-preserving key encoding (`enc()`) in `internal/keys` with `db_id u32 ‖ store_id u32`
       prefixes, newest-version-first ordering (index keys wait for M5+)
 - [x] Key-space tag byte after the store prefix (0x01 primary, 0x02 secondary);

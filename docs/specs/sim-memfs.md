@@ -1,6 +1,6 @@
 # Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
-Status: done (2026-12-27), R13 in progress (M2) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
+Status: done (2026-12-27; R13 on 2026-12-31, M2) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
 docs/ARCHITECTURE.md Tier 5
 
 ## Goal

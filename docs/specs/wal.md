@@ -198,16 +198,17 @@ Step 5, the crash loop (MemFS, `KLEBASE_SEEDS` seeds, 200 when unset)
 
 Step 6, bit flips after crashes (M2, MemFS, `KLEBASE_SEEDS` seeds)
 21. Per seed: build a log with random groups, faults and crashes, as in test 20, end
-    with a crash, flip one random bit of the segment, then `Open`. The place of the
-    bit decides the only accepted result:
-    - a file no longer than its header: a new empty log (R6)
-    - the header of a longer file: `ErrCorrupt` (R3)
+    with a crash, choose one of the places below that the segment has, flip one
+    random bit in it, then `Open`. (A bit chosen from the whole file would almost
+    never hit the 29-byte header.) The place decides the only accepted result:
+    - the header: `ErrCorrupt` (R3)
     - a valid frame that is not the last one: `ErrCorrupt` (R5)
     - the last valid frame: every group before it, and no error (R10)
     - the torn tail: every group (R5)
 
-    When `Open` returns `ErrCorrupt`, it replays nothing. With 200 seeds or more,
-    every place is hit at least once.
+    When `Open` returns `ErrCorrupt`, it replays nothing. With 50 seeds or more,
+    every place is hit at least once. A seed that leaves no segment, or one no longer
+    than its header, is skipped: test 17 covers it.
 
 Verification (mutation checks, run by hand, not committed)
 - Removing the Sync in `Append` makes test 20 fail.

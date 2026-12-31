@@ -124,7 +124,9 @@ func TestCrashLoop(t *testing.T) {
 	}
 }
 
-func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) {
+// crashLoopSeed runs one seed and returns the disk after its last crash and the
+// acknowledged groups.
+func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []record.Group) {
 	mem := sim.NewMemFS(seed)
 	ids := sim.NewSeededRand(seed)
 	rng := rand.New(rand.NewPCG(seed, 0x6B6C6273))
@@ -216,4 +218,5 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) {
 		mem.SetFaults(nil)
 		crash(t, mem, rng, stats) // never Close: the process dies
 	}
+	return mem, acked
 }
