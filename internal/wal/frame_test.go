@@ -17,14 +17,14 @@ const (
 )
 
 // body encodes a small valid group starting at lsn.
-func body(t *testing.T, lsn uint64) []byte {
-	t.Helper()
+func body(tb testing.TB, lsn uint64) []byte {
+	tb.Helper()
 	g := record.Group{FirstLSN: lsn, CommitUnixMs: 7, Batches: []record.Batch{{Ops: []record.Op{
 		{Type: record.OpPut, DBID: 1, StoreID: 2, Key: []byte("key"), Value: []byte("value")},
 	}}}}
 	b, err := record.AppendGroup(nil, g)
 	if err != nil {
-		t.Fatalf("encode: %v", err)
+		tb.Fatalf("encode: %v", err)
 	}
 	return b
 }

@@ -277,7 +277,7 @@ version X" without locks while writes continue.
 reading at 950 returns "Anna", reading at 1001 returns "Ana".
 
 Deliverables
-- [ ] Carried over from M1: fuzz test for the WAL frame decoder (`go test -fuzz`)
+- [x] Carried over from M1: fuzz test for the WAL frame decoder (`go test -fuzz`)
 - [ ] Carried over from M1: CI runs a few hundred crash-loop seeds on every push and
       10,000 nightly (the first crash loop passes in M1), a short fuzz run, the `go list`
       import check and a job timeout
