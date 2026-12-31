@@ -975,3 +975,62 @@ all leaves have the same depth. Old snapshots are kept and compared again at the
 end, which catches any change to a shared node. Tests also use nodes of 4
 entries, so splits happen all the time.
 </details>
+
+### 91. Why does an encoded key end with `00 01`, not a single zero byte? (M2, specs/keys.md)
+<details><summary>Answer</summary>
+
+After the key comes the inverted LSN, and for small LSNs its first byte is
+`FF`. A single `00` followed by `FF` would look like an escaped zero, so the
+reader would think the key continues. With `00 01` the second byte belongs to
+the end mark, so what follows cannot confuse it. CockroachDB uses the same
+bytes.
+</details>
+
+### 92. Why does a store's range end at `FF`, not at the next store id? (M2, specs/keys.md › K-D3)
+<details><summary>Answer</summary>
+
+The next id needs a carry, and the last store has no next id. After db and
+store comes the space tag, so one byte greater than every tag ends the range,
+for every store in the same way. The cost is that `FF` can never become a tag:
+such keys would be outside the range, and a drop would silently leave them
+behind.
+</details>
+
+### 93. How is a deleted key still readable in the past? (M2, specs/mvcc.md › V4, V5)
+<details><summary>Answer</summary>
+
+A delete adds a new version, a tombstone, and leaves the older ones. A read
+takes the first version at or below its LSN: a tombstone means not found, and
+an older LSN still finds the old value. A scan must remember that a tombstone
+decides its key; otherwise it would continue to an older version, and the
+deleted key would come back.
+</details>
+
+### 94. How do you test that a group becomes visible all at once? (M2, internal/mvcc)
+<details><summary>Answer</summary>
+
+A writer applies groups that set every key to the group's last LSN, half of the
+keys in each batch, while readers scan under the race detector. In every
+snapshot, each value must equal the snapshot's LSN. A different value means a
+reader saw half a group, or an LSN that does not match its tree. Two broken
+versions of Apply prove that the test can fail.
+</details>
+
+### 95. Why does the WAL decoder need two fuzz tests? (M2, internal/wal)
+<details><summary>Answer</summary>
+
+Random bytes almost never pass a checksum, so fuzzing the frame reader rarely
+reaches the decoder behind it. One test fuzzes the reader with raw bytes, and
+the other gives bytes directly to the decoder, as if the checksum were right.
+Both check more than panics: anything accepted must encode back to the same
+bytes.
+</details>
+
+### 96. Why run 10,000 crash seeds on every push, not every night? (M2, .github/workflows/ci.yml)
+<details><summary>Answer</summary>
+
+The simulation is deterministic and the seeds are always 0 to 9,999, so a
+nightly run of unchanged code repeats the same tests. All of them take a few
+seconds without the race detector, so a push finds the bug that it caused.
+Finding new bugs at night would need new seeds each night.
+</details>
