@@ -14,6 +14,8 @@ import (
 )
 
 var (
+	// ErrInvalid means the batch breaks a rule and was not written (spec S2).
+	ErrInvalid = errors.New("sequencer: invalid batch")
 	// ErrUnknown means the batch may or may not be in the log; a restart decides.
 	ErrUnknown = errors.New("sequencer: outcome unknown")
 	// ErrStopped means the batch was not written: the sequencer no longer runs.
@@ -70,6 +72,9 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (uint64, error) 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	if err := validate(b); err != nil {
+		return 0, err
+	}
 	r := request{batch: b, reply: make(chan result, 1)}
 	select {
 	case s.in <- r:
@@ -80,6 +85,30 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (uint64, error) 
 	}
 	res := <-r.reply
 	return res.lsn, res.err
+}
+
+// validate returns ErrInvalid if b could not be a group of its own, or sets a key
+// twice: both ops would get the same LSN, so one would silently replace the other.
+func validate(b record.Batch) error {
+	// shortcut: encodes b once more just to check it, until a benchmark shows it matters.
+	g := record.Group{FirstLSN: 1, Batches: []record.Batch{b}}
+	if _, err := record.AppendGroup(nil, g); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	type key struct {
+		db, store uint32
+		user      string
+	}
+	seen := make(map[key]bool, len(b.Ops))
+	for i, op := range b.Ops {
+		k := key{op.DBID, op.StoreID, string(op.Key)}
+		if seen[k] {
+			return fmt.Errorf("%w: op %d sets key %q of store %d again",
+				ErrInvalid, i, op.Key, op.StoreID)
+		}
+		seen[k] = true
+	}
+	return nil
 }
 
 // Close finishes the accepted batches, stops the sequencer and closes the log.

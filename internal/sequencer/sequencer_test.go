@@ -109,3 +109,36 @@ func TestSubmitCancelledOrClosedWritesNothing(t *testing.T) {
 		t.Errorf("published LSN %d, want 0", got)
 	}
 }
+
+// Spec test 3 (S2): a bad batch is refused alone, and the sequencer keeps running.
+func TestBadBatchIsRefusedAlone(t *testing.T) {
+	s, db := open(t, sim.NewMemFS(1))
+	op := put("a", "1").Ops[0]
+	del, otherStore, otherDB, noKey, badType, big := op, op, op, op, op, op
+	del.Type, del.Value = record.OpDelete, nil
+	otherStore.StoreID = 2
+	otherDB.DBID = 2
+	noKey.Key = nil
+	badType.Type = 99
+	big.Value = make([]byte, record.MaxBodyLen)
+
+	for name, ops := range map[string][]record.Op{
+		"no ops":             nil,
+		"empty key":          {op, noKey},
+		"unknown type":       {badType},
+		"too big":            {big},
+		"same key twice":     {op, op},
+		"put and delete key": {op, del},
+	} {
+		if _, err := s.Submit(t.Context(), record.Batch{Ops: ops}); !errors.Is(err, sequencer.ErrInvalid) {
+			t.Errorf("%s: submit = %v, want ErrInvalid", name, err)
+		}
+	}
+
+	// The same user key in another store or database is another key.
+	lsn, err := s.Submit(t.Context(), record.Batch{Ops: []record.Op{op, otherStore, otherDB}})
+	if err != nil || lsn != 1 {
+		t.Fatalf("good batch after the bad ones = %d, %v; want LSN 1", lsn, err)
+	}
+	wantGet(t, db, "a", lsn, "1")
+}
