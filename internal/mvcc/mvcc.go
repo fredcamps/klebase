@@ -44,7 +44,7 @@ type DB struct {
 type Snapshot struct {
 	tree      engine.Snapshot
 	lsn       uint64
-	gcHorizon uint64 // 0 until M3
+	gcHorizon uint64 // reads below it are refused; 0 if it never moved
 }
 
 // New returns a database at LSN 0 that stores its entries in empty.
@@ -69,10 +69,17 @@ func (d *DB) Apply(g record.Group) error {
 			ErrBadLSN, len(g.Batches), g.FirstLSN, cur.lsn+1)
 	}
 	var muts []engine.Mutation
-	lsn := cur.lsn
+	lsn, horizon := cur.lsn, cur.gcHorizon
 	for _, batch := range g.Batches {
 		lsn++
 		for _, op := range batch.Ops {
+			if op.Type == record.OpSetHorizon {
+				if op.Horizon < horizon || op.Horizon > lsn {
+					return fmt.Errorf("%w: horizon %d at LSN %d, after horizon %d", ErrCorrupt, op.Horizon, lsn, horizon)
+				}
+				horizon = op.Horizon
+				continue
+			}
 			value, err := encodeValue(op)
 			if err != nil {
 				return err
@@ -85,7 +92,7 @@ func (d *DB) Apply(g record.Group) error {
 	if err != nil {
 		return fmt.Errorf("mvcc: apply LSN %d: %w", g.FirstLSN, err)
 	}
-	d.current.Store(&Snapshot{tree: tree, lsn: lsn, gcHorizon: cur.gcHorizon})
+	d.current.Store(&Snapshot{tree: tree, lsn: lsn, gcHorizon: horizon})
 	return nil
 }
 

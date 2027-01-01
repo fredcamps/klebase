@@ -19,8 +19,8 @@ In M1:
 
 Not here: the frame prefix `len | crc32c` and the segment header (`internal/wal`);
 checking that a frame's fmt equals its segment's fmt (`internal/wal`); reading `len`
-and rejecting it before allocating (`internal/wal`, M1 "Done when"); SetHorizon (op
-type 3, M3); fuzzing the decoder (M2).
+and rejecting it before allocating (`internal/wal`, M1 "Done when"); fuzzing the decoder
+(M2).
 
 ## Byte layout
 
@@ -83,7 +83,8 @@ type Group struct {
 - E1. The encoder rejects with `ErrInvalidGroup` everything the decoder would reject:
   no batches or no ops, more than 65,535 of either, an empty key or one over 65,535
   bytes, an unknown op type, a Delete with a non-nil Value, a SetHorizon that is not
-  alone or has more than a horizon, a horizon in another op, FirstLSN 0, an LSN overflow, and a body over `MaxBodyLen`. So anything `AppendGroup` accepts,
+  alone or has more than a horizon, a horizon in another op, FirstLSN 0, an LSN overflow,
+  and a body over `MaxBodyLen`. So anything `AppendGroup` accepts,
   `DecodeGroup` decodes, and a valid encoder never writes a frame that recovery calls
   corrupt.
 - E2. On an error the encoder appends nothing: dst comes back with its old length.
@@ -113,7 +114,8 @@ type Group struct {
 4. Every prefix of a valid body (each length from 0 to len − 1) is `ErrCorrupt`, and
    so is the body plus one trailing byte (D1).
 5. Each decode rejection of D1, built by editing one field of a valid body: fmt 0 and
-   2; type 0 and 255, and type 3 with the fields of a Delete; batch_count 0; op_count 0; key_len 0; key_len and value_len
+   2; type 0 and 255, and type 3 with the fields of a Delete; batch_count 0; op_count 0;
+   key_len 0; key_len and value_len
    past the end; first_lsn 0; first_lsn = 2^64 − 1 with 2 batches.
 6. Each encode rejection of E1 returns `ErrInvalidGroup`, and dst keeps its length
    and bytes (E2).
