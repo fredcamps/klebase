@@ -16,7 +16,7 @@ import (
 )
 
 // start opens the database in mem and returns where it reports.
-func start(t *testing.T, mem *sim.MemFS) (*node.Node, *bytes.Buffer) {
+func start(t *testing.T, mem sim.FS) (*node.Node, *bytes.Buffer) {
 	t.Helper()
 	var reports bytes.Buffer
 	n, err := node.Open(mem, sim.NewSeededRand(1), btree.Empty(), slog.New(slog.NewTextHandler(&reports, nil)))

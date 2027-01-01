@@ -1,6 +1,6 @@
 # Spec: internal/node, recovery with checkpoints (M3)
 
-Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: done (2027-01-01) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tier 4, known issues 31 and 44
 
 ## Goal
@@ -84,7 +84,7 @@ Close
 
 Verification (broken versions, run by hand, not committed)
 - Applying no group after the checkpoint: tests 1 and 9 fail.
-- Oldest checkpoint first: test 2 fails.
+- Oldest checkpoint first: tests 1 and 3 fail.
 - Stopping at a damaged checkpoint: tests 3 and 9 fail.
 - Treating every read error as damage: test 4 fails.
 - No N4 check: test 5 fails.
