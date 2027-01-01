@@ -17,6 +17,9 @@ import (
 var (
 	// ErrInvalid means the batch breaks a rule and was not written (spec S2).
 	ErrInvalid = errors.New("sequencer: invalid batch")
+	// ErrAborted means a condition of the batch was false, so it was not written. Read
+	// again and retry.
+	ErrAborted = errors.New("sequencer: aborted")
 	// ErrUnknown means the batch may or may not be in the log; a restart decides.
 	ErrUnknown = errors.New("sequencer: outcome unknown")
 	// ErrStopped means the batch was not written: the sequencer no longer runs.
@@ -40,6 +43,7 @@ type Sequencer struct {
 // request is one batch and where its answer goes.
 type request struct {
 	batch record.Batch
+	conds []Condition
 	size  int         // its encoded size, a little over its share of a frame
 	reply chan result // has room for the answer, so run never waits for a client
 }
@@ -73,10 +77,10 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequence
 	return s, nil
 }
 
-// Submit commits b and returns its LSN once it is durable and visible. After
-// ErrUnknown b may or may not be saved; after any other error it is not. ctx can
+// Submit commits b and returns its LSN once it is durable and visible. If one of conds
+// is false just before b would be written, it returns ErrAborted. After ErrUnknown b may or may not be saved; after any other error it is not. ctx can
 // cancel only until b is accepted (spec S7).
-func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (uint64, error) {
+func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -84,7 +88,13 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (uint64, error) 
 	if err != nil {
 		return 0, err
 	}
-	r := request{batch: b, size: size, reply: make(chan result, 1)}
+	snap := s.db.Snapshot()
+	published := snap.LSN()
+	snap.Release()
+	if err := validateConditions(conds, published); err != nil {
+		return 0, err
+	}
+	r := request{batch: b, conds: conds, size: size, reply: make(chan result, 1)}
 	select {
 	case s.in <- r:
 	case <-ctx.Done():
@@ -106,13 +116,9 @@ func validate(b record.Batch) (size int, err error) {
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	type key struct {
-		db, store uint32
-		user      string
-	}
-	seen := make(map[key]bool, len(b.Ops))
+	seen := make(map[storeKey]bool, len(b.Ops))
 	for i, op := range b.Ops {
-		k := key{op.DBID, op.StoreID, string(op.Key)}
+		k := storeKey{op.DBID, op.StoreID, string(op.Key)}
 		if seen[k] {
 			return 0, fmt.Errorf("%w: op %d sets key %q of store %d again",
 				ErrInvalid, i, op.Key, op.StoreID)
@@ -142,6 +148,16 @@ func (s *Sequencer) run() {
 			}
 		}
 		group, held = s.gather(group)
+		group, err := s.check(group)
+		if err != nil {
+			err = fmt.Errorf("%w: %w", ErrStopped, err)
+			answer(group, 0, err)
+			answer(held, 0, err)
+			return
+		}
+		if len(group) == 0 {
+			continue
+		}
 		first, err := s.commit(group)
 		if err != nil {
 			answer(group, 0, err)
