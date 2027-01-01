@@ -1,6 +1,6 @@
 # Spec: GC, removing old versions (M3 part 4)
 
-Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: implemented · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tiers 3 and 4, known issues 1, 15, 17, 41 and 56
 
 ## Goal
