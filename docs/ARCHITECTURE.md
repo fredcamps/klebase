@@ -43,8 +43,8 @@ random crash scenarios can run, and be replayed exactly, in CI on every push.
 
 A client sends `Put(store = "users", key = "user:42", value = "Ana")`.
 
-1. The sequencer adds it to the open group. Other writes that arrive within
-   about 2 ms join the same group. The batch gets LSN 1001.
+1. The sequencer takes it into the next group, with every other write that
+   waited while the previous group was synced. The batch gets LSN 1001.
 2. The group is encoded as one WAL frame `[length | checksum | body]`,
    written, and synced. If the sync fails, the client gets `UNAVAILABLE`
    ("outcome unknown") and the node stops accepting writes.
@@ -498,7 +498,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
 [ TIER 3: EXECUTION ENGINE (writes): SEQUENCER, one goroutine; nothing else changes the tree ]
   Input queue of three group kinds:
 
-  A) CLIENT WRITE GROUP (closes after 1–2 ms, N batches or max_frame_bytes, whichever first)
+  A) CLIENT WRITE GROUP (every Batch waiting when the previous group ends, up to the frame limits; no timer)
      1. validate each Batch against  committed state ∪ writes accepted earlier in this group
         conflict → that Batch gets ABORTED; accepted → its writes join the group overlay
         a Batch that would push the frame past max_frame_bytes closes the group first and is
@@ -902,7 +902,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 5 | Closed: db 0 has no name, so no store name resolves to it | — | — |
 | 6 | System stores in db 0 have no fixed ids | M3 | Reserve store ids (1 catalog, 2 users and grants) |
 | 7 | Checkpoint contents unspecified (all kept versions? index entries?) | M3 | Every tree entry, both spaces, plus the horizon |
-| 8 | Group waits 1–2 ms even when idle | M3 | Close the group when the previous sync returns |
+| 8 | Closed: a group is every batch waiting when the previous group ends, with no timer (specs/sequencer.md, S-D1) | — | — |
 | 9 | Promote has no timeline: the old primary and old `AT_LEAST` tokens diverge silently; a primary that truncates a bit-flipped last frame the replica already holds diverges too; Batch conditions (`expected_version`, `unmodified_since`) carry bare LSNs, so after a promote a Save can pass against a different history (lost update) | M4a | Timeline is in the segment header from M1; bump it only on a real promote (the node's previous role was replica); add it to `AT_LEAST` tokens and the WatchWAL handshake; the handshake also carries the replica's last LSN and that frame's wire CRC, crc32c(len ‖ body), recomputed by both sides; a different history, or a replica ahead of the primary → stop, never an automatic re-seed (operator `--reseed`, which acts once: only with role = replica and only when the handshake reports a different history, otherwise it is ignored with a log line); a token whose timeline differs from the node's → FAILED_PRECONDITION carrying the node's {timeline, applied_lsn}; `pkg/client` adopts it as its new `AT_LEAST` floor only when it was `served_by` the primary, and then returns a typed "history changed" error to the caller once; from a replica it retries on the primary instead (an LSN alone never proves a shared history across promotes); FAILED_PRECONDITION's three meanings (write on a replica, read in the future, timeline mismatch) are told apart by an error detail; bootstrap the admin only on a primary with an empty WAL, never on a fresh replica; Batch conditions carry the timeline they were read on (a mismatch → FAILED_PRECONDITION), and `unmodified_since(L)` with L > applied_lsn is rejected, never true |
 | 10 | A cut-off replica keeps authorizing revoked users; HMAC key distribution undefined | M4b | Refuse user authentication past a configurable lag limit (off in `--demo`); LogoutAll = token_epoch bump; `hmac_key_file`, the same on every node |
 | 11 | Re-seed can loop while checkpoints rotate, and leaves an LSN gap in the replica's own WAL | M4a | Pin checkpoint and WAL floor during a re-seed; define replica checkpoints; crash-safe order: persist the checkpoint → delete old segments → new segment at checkpoint_lsn + 1 |

@@ -205,7 +205,7 @@ seeds.
 
 **Frame.** One record in the WAL: `[length | checksum | body]`. In Klebase, one
 frame holds one whole group of batches.
-*Example:* 50 client writes that arrive within 2 ms become one frame.
+*Example:* 50 client writes that wait during one fsync become one frame.
 
 **Segment.** One WAL file. M1 uses a single segment; from M3 the log rotates
 to a new segment every 64 MiB.
