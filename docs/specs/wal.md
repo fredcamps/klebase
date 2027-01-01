@@ -19,9 +19,10 @@ In M1:
   Sync, then replay
 - one segment only (until M3); the crash loop over `KLEBASE_SEEDS` seeds
 
-Added in M3: rotation, a log of many segments (G1-G8).
+Added in M3: rotation, a log of many segments (G1-G8); deleting old segments and a log
+that starts after a checkpoint (retention.md, T3 and T6).
 
-Not here: SetHorizon (M3); deleting old segments and checkpoints (M3, later steps);
+Not here: SetHorizon (M3); when old segments are deleted (`internal/node`, M3);
 group commit and LSN assignment (`internal/sequencer`, M3); preallocation (never).
 
 Needs from `internal/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
@@ -57,12 +58,16 @@ name   = fmt.Sprintf("%08x-%016x.wal", timeline, first_lsn)   e.g. 00000001-0000
 
 ```go
 // Open recovers the log in fs, Syncs it, then calls replay once per recovered group
-// in LSN order. It creates the first segment if there is none.
-func Open(fs sim.FS, rnd sim.Rand, replay func(record.Group) error) (*Log, error)
+// in LSN order. It creates the first segment if there is none. Segments hold at most
+// limit bytes. Groups up to from may be missing: a checkpoint has them.
+func Open(fs sim.FS, rnd sim.Rand, limit int64, from uint64, replay func(record.Group) error) (*Log, error)
 
 func (l *Log) Append(g record.Group) error // one frame, one write, one Sync
 func (l *Log) NextLSN() uint64             // last LSN + 1
 func (l *Log) Close() error
+
+func Segments(fs sim.FS) (int, error)          // how many segments there are
+func RemoveBefore(fs sim.FS, lsn uint64) error // old segments; the caller must SyncDir
 ```
 
 - `ErrCorrupt`: recovery found corruption; matches every corruption error, including
@@ -123,12 +128,13 @@ Rotation (M3)
 Recovery of many segments (M3)
 - G4. Segments are read in name order, one at a time. The first must have first_lsn 1.
   Each later one must start at the previous one's last LSN + 1, with a timeline that is
-  not lower. Anything else is `ErrCorrupt`: a segment is missing.
+  not lower. Anything else is `ErrCorrupt`: a segment is missing. The exception is a hole
+  that ends at `from` + 1 or before, because a checkpoint has those groups (T6).
 - G5. Only the last segment may have a torn tail. In an earlier one, a bad frame, a bad
   header or no frame at all is `ErrCorrupt`, and nothing is truncated.
 - G6. A header-only last segment is replaced (R6) only if the first_lsn in its name is
-  the last recovered LSN + 1. Otherwise it is `ErrCorrupt`: a segment before it is
-  missing.
+  the last recovered LSN + 1. Otherwise, also after a hole that `from` covers, it is
+  `ErrCorrupt`: a segment before it is missing.
 - G7. Groups are replayed segment by segment, so at most one segment is in memory.
   Earlier segments are already durable; the last one is rewritten and Synced before its
   groups are replayed (R8). If `Open` returns an error, the groups of earlier segments
@@ -263,6 +269,12 @@ Step 8, rotation (M3, MemFS, with a small segment limit)
 28. The crash loops (tests 20 and 21) use a small random segment limit, so that crashes
     also hit rotations. Test 21 gets a new place, an earlier segment: `ErrCorrupt`. Both
     check that they rotated.
+
+Step 9, retention (M3, rules in retention.md)
+29. `RemoveBefore` at every LSN removes exactly the files of T3, never the last one, and
+    the log opens from that LSN. A failed Remove returns its error.
+30. A hole opens from the LSN before its end, and is `ErrCorrupt` from a lower one. An
+    overlap, damage before a hole and a header-only segment after one are `ErrCorrupt`.
 
 Verification (mutation checks, run by hand, not committed)
 - Removing the Sync in `Append` makes test 20 fail.

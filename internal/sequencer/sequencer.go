@@ -63,7 +63,7 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequence
 	}
 	start := publishedLSN(db)
 	var err error
-	s.log, err = wal.Open(fs, rnd, func(g record.Group) error {
+	s.log, err = wal.Open(fs, rnd, wal.MaxSegmentLen, start, func(g record.Group) error {
 		s.lastMs = g.CommitUnixMs // also of a skipped group (spec S5)
 		last := g.FirstLSN + uint64(len(g.Batches)) - 1
 		if last <= start {

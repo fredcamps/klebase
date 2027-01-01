@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sim"
@@ -88,6 +89,50 @@ func parseSegmentName(name string) (timeline uint32, firstLSN uint64, ok bool) {
 		return 0, 0, false
 	}
 	return uint32(t), l, true
+}
+
+// segmentNames returns the names of the segments in fs, oldest first.
+func segmentNames(fs sim.FS) ([]string, error) {
+	all, err := fs.List()
+	if err != nil {
+		return nil, fmt.Errorf("wal: list: %w", err)
+	}
+	var segments []string
+	for _, name := range all {
+		if !strings.HasSuffix(name, ".wal") {
+			continue
+		}
+		if _, _, ok := parseSegmentName(name); !ok {
+			return nil, fmt.Errorf("wal: malformed segment name %q: %w", name, ErrCorrupt)
+		}
+		segments = append(segments, name)
+	}
+	return segments, nil
+}
+
+// Segments returns how many segments fs holds.
+func Segments(fs sim.FS) (int, error) {
+	segments, err := segmentNames(fs)
+	return len(segments), err
+}
+
+// RemoveBefore removes, oldest first, each segment whose next one starts at or below lsn.
+// So the first one that stays has a saved group, and the last one always stays (spec T3).
+// The caller must SyncDir. It is safe while the log is in use.
+func RemoveBefore(fs sim.FS, lsn uint64) error {
+	segments, err := segmentNames(fs)
+	if err != nil {
+		return err
+	}
+	for i := 1; i < len(segments); i++ {
+		if _, next, _ := parseSegmentName(segments[i]); next > lsn {
+			break
+		}
+		if err := fs.Remove(segments[i-1]); err != nil {
+			return fmt.Errorf("wal: remove old segment: %w", err)
+		}
+	}
+	return nil
 }
 
 // isLowerHex reports whether c is 0-9 or a-f.

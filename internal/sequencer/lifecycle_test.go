@@ -117,7 +117,7 @@ func TestCommitTimeNeverGoesBack(t *testing.T) {
 	}
 
 	var got []int64
-	log, err := wal.Open(mem, sim.NewSeededRand(1), func(g record.Group) error {
+	log, err := wal.Open(mem, sim.NewSeededRand(1), wal.MaxSegmentLen, 0, func(g record.Group) error {
 		got = append(got, g.CommitUnixMs)
 		return nil
 	})

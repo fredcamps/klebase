@@ -98,7 +98,7 @@ func segID(t *testing.T, b []byte) uint64 {
 // openReplay opens the log and returns the replayed groups, or the error.
 func openReplay(fs sim.FS) ([]record.Group, *Log, error) {
 	var replayed []record.Group
-	l, err := Open(fs, sim.NewSeededRand(1), func(g record.Group) error {
+	l, err := Open(fs, sim.NewSeededRand(1), MaxSegmentLen, 0, func(g record.Group) error {
 		replayed = append(replayed, g)
 		return nil
 	})

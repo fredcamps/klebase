@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sim"
@@ -19,8 +18,8 @@ var ErrPoisoned = errors.New("wal: log poisoned by a failed write or sync")
 // ErrBadLSN is returned by Append for a group whose FirstLSN is not NextLSN.
 var ErrBadLSN = errors.New("wal: group is not at the next LSN")
 
-// maxSegmentLen is the most bytes a segment holds (spec G1).
-const maxSegmentLen = 64 << 20
+// MaxSegmentLen is the most bytes a segment of a real database holds (spec G1).
+const MaxSegmentLen = 64 << 20
 
 // Log is an open write-ahead log. It appends to its last segment. It is not safe for
 // concurrent use: the sequencer is its only writer.
@@ -38,34 +37,19 @@ type Log struct {
 }
 
 // Open recovers the log in fs and calls replay once per recovered group in LSN
-// order, only with groups that are durable (spec R1-R9, G4-G7). With no segment, or an
-// unfinished last one, it creates one (H4, R6). An error from replay is returned as is.
-// On any error no Log is returned, and replay may have run for some groups: the caller
-// must throw its state away.
-func Open(fs sim.FS, rnd sim.Rand, replay func(record.Group) error) (*Log, error) {
-	return openLimit(fs, rnd, maxSegmentLen, replay)
-}
-
-// openLimit is Open with segments of at most limit bytes, so tests can rotate often.
-func openLimit(fs sim.FS, rnd sim.Rand, limit int64, replay func(record.Group) error) (*Log, error) {
-	all, err := fs.List()
+// order, only with groups that are durable (spec R1-R9, G4-G7). Groups up to from may be
+// missing: a checkpoint has them (T6). New segments hold at most limit bytes. With no
+// segment, or an unfinished last one, it creates one (H4, R6). An error from replay is
+// returned as is. On any error no Log is returned, and replay may have run for some
+// groups: the caller must throw its state away.
+func Open(fs sim.FS, rnd sim.Rand, limit int64, from uint64, replay func(record.Group) error) (*Log, error) {
+	segments, err := segmentNames(fs)
 	if err != nil {
-		return nil, fmt.Errorf("wal: list: %w", err)
+		return nil, err
 	}
-	var segments []string
-	for _, name := range all {
-		if !strings.HasSuffix(name, ".wal") {
-			continue
-		}
-		if _, _, ok := parseSegmentName(name); !ok {
-			return nil, fmt.Errorf("wal: malformed segment name %q: %w", name, ErrCorrupt)
-		}
-		segments = append(segments, name)
-	}
-
 	l := &Log{fs: fs, rnd: rnd, limit: limit, h: header{timeline: 1}, next: 1}
 	for i, name := range segments {
-		if err := l.openSegment(name, i == len(segments)-1, replay); err != nil {
+		if err := l.openSegment(name, i == len(segments)-1, from, replay); err != nil {
 			return nil, err
 		}
 	}
@@ -79,11 +63,13 @@ func openLimit(fs sim.FS, rnd sim.Rand, limit int64, replay func(record.Group) e
 
 // openSegment recovers one segment and replays it. The last one stays open as l.f,
 // unless it was an unfinished creation: that one is removed.
-func (l *Log) openSegment(name string, last bool, replay func(record.Group) error) error {
+func (l *Log) openSegment(name string, last bool, from uint64, replay func(record.Group) error) error {
 	// Names sort by timeline first, so a lower timeline after a higher one fails here too.
-	if _, firstLSN, _ := parseSegmentName(name); firstLSN != l.next {
-		return fmt.Errorf("wal: %s does not start at lsn %d: a segment is missing: %w",
-			name, l.next, ErrCorrupt)
+	_, firstLSN, _ := parseSegmentName(name)
+	hole := firstLSN > l.next
+	if firstLSN < l.next || hole && firstLSN > from+1 {
+		return fmt.Errorf("wal: %s does not start at lsn %d, checkpoint at %d: a segment is missing: %w",
+			name, l.next, from, ErrCorrupt)
 	}
 	f, err := l.fs.Open(name)
 	if err != nil {
@@ -91,7 +77,7 @@ func (l *Log) openSegment(name string, last bool, replay func(record.Group) erro
 	}
 	groups, err := l.recoverSegment(f, name, last)
 	switch {
-	case last && errors.Is(err, errHeaderOnly):
+	case last && !hole && errors.Is(err, errHeaderOnly):
 		// An unfinished creation (R6): its header or directory entry may never have
 		// been synced. Remove it durably.
 		if err := errors.Join(f.Close(), l.fs.Remove(name), l.fs.SyncDir()); err != nil {

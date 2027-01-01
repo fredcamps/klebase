@@ -137,7 +137,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []
 			mem.SetFaults(sim.FailNth(op, 1+rng.IntN(2)))
 		}
 		var replayed []record.Group
-		l, err := openLimit(mem, ids, limit, func(g record.Group) error {
+		l, err := Open(mem, ids, limit, 0, func(g record.Group) error {
 			replayed = append(replayed, g)
 			return nil
 		})

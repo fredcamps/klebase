@@ -68,7 +68,7 @@ func wantFreshSegment(t *testing.T, fs sim.FS, oldID uint64) {
 	// Seed 2, not openReplay's seed 1: buildLog drew its id from seed 1, so a
 	// replacement drawn from seed 1 would get the same id and hide whether R6 ran.
 	var replayed []record.Group
-	l, err := Open(fs, sim.NewSeededRand(2), func(g record.Group) error {
+	l, err := Open(fs, sim.NewSeededRand(2), MaxSegmentLen, 0, func(g record.Group) error {
 		replayed = append(replayed, g)
 		return nil
 	})

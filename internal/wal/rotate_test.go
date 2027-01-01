@@ -34,8 +34,14 @@ func appendGroups(t *testing.T, b []byte, segID, from, to uint64) []byte {
 // openTwo is openReplay with two frames per segment.
 func openTwo(t *testing.T, fs sim.FS) ([]record.Group, *Log, error) {
 	t.Helper()
+	return openFrom(t, fs, 0)
+}
+
+// openFrom is openTwo with a checkpoint at from.
+func openFrom(t *testing.T, fs sim.FS, from uint64) ([]record.Group, *Log, error) {
+	t.Helper()
 	var replayed []record.Group
-	l, err := openLimit(fs, sim.NewSeededRand(1), twoFrames(t), func(g record.Group) error {
+	l, err := Open(fs, sim.NewSeededRand(1), twoFrames(t), from, func(g record.Group) error {
 		replayed = append(replayed, g)
 		return nil
 	})

@@ -30,7 +30,7 @@ func groupAt(lsn uint64, batches int) record.Group {
 func open(t *testing.T, fs sim.FS) (*Log, []record.Group) {
 	t.Helper()
 	var replayed []record.Group
-	l, err := Open(fs, sim.NewSeededRand(1), func(g record.Group) error {
+	l, err := Open(fs, sim.NewSeededRand(1), MaxSegmentLen, 0, func(g record.Group) error {
 		replayed = append(replayed, g)
 		return nil
 	})
@@ -116,7 +116,7 @@ func TestReplayErrorIsReturned(t *testing.T) {
 
 	errStop := errors.New("stop")
 	calls := 0
-	l, err := Open(fs, sim.NewSeededRand(1), func(record.Group) error {
+	l, err := Open(fs, sim.NewSeededRand(1), MaxSegmentLen, 0, func(record.Group) error {
 		calls++
 		return errStop
 	})

@@ -41,7 +41,7 @@ func (f countedFile) Close() error { f.fs.n--; return f.File.Close() }
 // sets the key "k" to "log n".
 func writeLog(t *testing.T, fsys sim.FS, sizes ...int) {
 	t.Helper()
-	l, err := wal.Open(fsys, sim.NewSeededRand(1), func(record.Group) error { return nil })
+	l, err := wal.Open(fsys, sim.NewSeededRand(1), wal.MaxSegmentLen, 0, func(record.Group) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestOpenAfterACheckpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 		var last int64
-		l, err := wal.Open(mem, sim.NewSeededRand(1), func(g record.Group) error { last = g.CommitUnixMs; return nil })
+		l, err := wal.Open(mem, sim.NewSeededRand(1), wal.MaxSegmentLen, 0, func(g record.Group) error { last = g.CommitUnixMs; return nil })
 		if err != nil {
 			t.Fatal(err)
 		}
