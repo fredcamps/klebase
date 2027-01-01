@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/fredcamps/klebase/internal/checkpoint"
@@ -16,14 +17,18 @@ import (
 	"github.com/fredcamps/klebase/internal/wal"
 )
 
+// checkpointEvery is the time between two checkpoints (spec N-D3).
+const checkpointEvery = 5 * time.Minute
+
 // Node is a running database. It is safe for concurrent use.
 type Node struct {
-	db  *mvcc.DB
-	seq *sequencer.Sequencer
+	db    *mvcc.DB
+	seq   *sequencer.Sequencer
+	close func() error
 }
 
 // Open recovers the database in fsys into empty and starts it. Damaged checkpoints are
-// skipped and reported to log. If the log file ends before a checkpoint, saved data is
+// skipped and reported to log, and so are checkpoints that cannot be written later. If the log file ends before a checkpoint, saved data is
 // missing, and Open returns wal.ErrCorrupt. The caller must Close the node.
 func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*Node, error) {
 	lsns, err := checkpoint.List(fsys)
@@ -34,6 +39,7 @@ func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
 	}
+	loaded := db.Snapshot().LSN()
 	seq, err := sequencer.Open(fsys, rnd, time.Now, db)
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
@@ -45,6 +51,17 @@ func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*
 			end, lsns[0], wal.ErrCorrupt)
 		return nil, errors.Join(err, seq.Close())
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		n.writeCheckpoints(ctx, fsys, loaded, log)
+	}()
+	n.close = sync.OnceValue(func() error {
+		cancel()
+		<-done
+		return seq.Close()
+	})
 	return n, nil
 }
 
@@ -63,6 +80,31 @@ func load(fsys sim.FS, lsns []uint64, empty engine.Snapshot, log *slog.Logger) (
 	return mvcc.New(empty), nil
 }
 
+// writeCheckpoints writes a checkpoint on every tick, until ctx is cancelled. It skips a
+// tick if nothing was committed since the checkpoint at last. A failed one is tried again
+// on the next tick: the log still has everything (spec N6).
+func (n *Node) writeCheckpoints(ctx context.Context, fsys sim.FS, last uint64, log *slog.Logger) {
+	tick := time.NewTicker(checkpointEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		s := n.Snapshot()
+		if lsn := s.LSN(); lsn != last {
+			err := checkpoint.Write(ctx, fsys, s)
+			if err == nil {
+				last = lsn
+			} else if ctx.Err() == nil {
+				log.Error("checkpoint failed", "lsn", lsn, "err", err)
+			}
+		}
+		s.Release()
+	}
+}
+
 // Submit commits b and returns its LSN, as sequencer.Submit does.
 func (n *Node) Submit(ctx context.Context, b record.Batch, conds ...sequencer.Condition) (uint64, error) {
 	return n.seq.Submit(ctx, b, conds...)
@@ -71,5 +113,6 @@ func (n *Node) Submit(ctx context.Context, b record.Batch, conds ...sequencer.Co
 // Snapshot returns the newest committed state. The caller must Release it.
 func (n *Node) Snapshot() *mvcc.Snapshot { return n.db.Snapshot() }
 
-// Close finishes the accepted commits and closes the log.
-func (n *Node) Close() error { return n.seq.Close() }
+// Close stops a running checkpoint, finishes the accepted commits and closes the log.
+// Every call returns the same result.
+func (n *Node) Close() error { return n.close() }
