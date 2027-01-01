@@ -199,9 +199,9 @@ rebuilds the state.
 *Example:* `Put("user:42", "Ana")` is first appended to the WAL; only after
 the sync does the tree change.
 In Klebase (`internal/wal`, M1): `Append` writes one group as one frame with one
-write and one Sync; `Open` recovers the log, Syncs it, then replays it. One
-segment in M1; the crash loop proves no acknowledged group is lost over 10,000
-seeds.
+write and one Sync; `Open` recovers the log, rewrites and Syncs it, then
+replays it. One segment in M1; the crash loop proves no acknowledged group is
+lost over 10,000 seeds.
 
 **Frame.** One record in the WAL: `[length | checksum | body]`. In Klebase, one
 frame holds one whole group of batches.

@@ -48,9 +48,9 @@ promised. A valid frame *after* a bad one means real corruption →
 The log is poisoned: no more writes until a restart, and the caller gets
 "outcome unknown" (the data may or may not be on disk), never "aborted". On
 Linux a failed fsync can mark the dirty pages clean (fsyncgate, 2018), so a
-retry "succeeds" without writing anything. From M3, recovery also rewrites
-the last segment before the first append so those bytes become dirty again
-(known issue 22).
+retry "succeeds" without writing anything. So recovery also rewrites the log
+before the first append: those bytes become dirty again, and the next fsync
+saves them.
 </details>
 
 ### 4. How do you tell a torn tail from corruption in the middle of the log? (M1)
@@ -1053,4 +1053,41 @@ broken `FlipBit` that changed only the first copy still passed the test,
 because a power loss normally rebuilds synced bytes from that copy. The copies
 differ when a power loss undoes an unsynced Truncate, so a second test covers
 that case: the old bytes must come back damaged.
+</details>
+
+### 99. How does Klebase handle an append, an update and a delete? (M3, ARCHITECTURE.md › Example 1)
+<details><summary>Answer</summary>
+
+All three are appends. A group of batches becomes one frame at the end of the
+log, with one write and one fsync. Then the tree in memory gets a new version,
+and each client gets its LSN. An update adds a version and a delete adds a
+tombstone, so old data is never changed. The cost is a log that grows until
+checkpoints and rotation can remove old parts.
+</details>
+
+### 100. How does group commit work without a timer? (M3, specs/sequencer.md › S-D1)
+<details><summary>Answer</summary>
+
+While one fsync runs, new batches wait on a channel. When it ends, the
+sequencer takes everyone who is waiting into the next group. A lone write never
+waits for others, and groups grow when the disk is busy. In a test, 51
+concurrent writes needed only 2 fsyncs.
+</details>
+
+### 101. Why are there two errors, `ErrUnknown` and `ErrStopped`? (M3, specs/sequencer.md › S6)
+<details><summary>Answer</summary>
+
+They tell the client if it's safe to send the batch again. `ErrUnknown` means
+the save failed, so the batch may be on disk: read first. `ErrStopped` means it
+never reached the log: send it again after the restart.
+</details>
+
+### 102. What did simulating a failed fsync find? (M3, specs/sim-memfs.md › R18-R20)
+<details><summary>Answer</summary>
+
+After a failed fsync, Linux can call unsaved pages clean, so the next fsync
+succeeds without saving them. When the simulated disk learned this, the crash
+loop failed: after a restart and a power loss, the log had a hole before
+acknowledged groups. Recovery now rewrites the whole log and syncs it before
+new writes.
 </details>
