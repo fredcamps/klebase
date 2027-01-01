@@ -139,6 +139,9 @@ func validate(b record.Batch) (size int, err error) {
 	}
 	seen := make(map[storeKey]bool, len(b.Ops))
 	for i, op := range b.Ops {
+		if op.Type == record.OpSetHorizon {
+			return 0, fmt.Errorf("%w: op %d: only the sequencer moves the horizon", ErrInvalid, i)
+		}
 		k := storeKey{op.DBID, op.StoreID, string(op.Key)}
 		if seen[k] {
 			return 0, fmt.Errorf("%w: op %d sets key %q of store %d again",

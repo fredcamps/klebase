@@ -1,7 +1,7 @@
 // Package record defines the Group, Batch and Op types written to the WAL and the
 // binary encoding of a frame body (docs/specs/record.md). Integers are big-endian;
-// op types are Put = 1 and Delete = 2 (a Delete has no value), and 3 is reserved
-// for SetHorizon in M3, so it is invalid until then.
+// op types are Put = 1, Delete = 2 (no value) and SetHorizon = 3 (only a horizon, and
+// alone in its group).
 //
 // AppendGroup rejects with ErrInvalidGroup everything DecodeGroup would reject (an
 // empty key, a zero batch or op count, an unknown type, a body over MaxBodyLen), so

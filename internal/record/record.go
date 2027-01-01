@@ -28,6 +28,7 @@ const (
 	headerLen      = 1 + 8 + 8 + 2 // fmt, first_lsn, commit_unix_ms, batch_count
 	deleteFixedLen = 1 + 4 + 4 + 2 // type, db_id, store_id, key_len
 	putFixedLen    = deleteFixedLen + 4
+	horizonLen     = 1 + 4 + 4 + 8          // type, db_id, store_id, horizon
 	minBatchLen    = 2 + deleteFixedLen + 1 // op_count and the smallest op
 )
 
@@ -42,10 +43,13 @@ var ErrInvalidGroup = errors.New("record: invalid group")
 // OpType is the kind of an Op.
 type OpType uint8
 
-// The op types. Type 3 is reserved for SetHorizon (M3) and is invalid until then.
+// The op types.
 const (
 	OpPut    OpType = 1
 	OpDelete OpType = 2
+	// OpSetHorizon moves the GC horizon: older LSNs can no longer be read. It is the only
+	// op of its group, and has no key, value, database or store.
+	OpSetHorizon OpType = 3
 )
 
 // Op is one change to one key of one store.
@@ -55,6 +59,7 @@ type Op struct {
 	StoreID uint32
 	Key     []byte // at least 1 byte, at most 65,535
 	Value   []byte // Put only; nil for a Delete
+	Horizon uint64 // SetHorizon only, at least 1
 }
 
 // Batch is a set of ops that commit together at one LSN.
@@ -89,6 +94,10 @@ func AppendGroup(dst []byte, g Group) ([]byte, error) {
 			dst = append(dst, byte(op.Type))
 			dst = be.AppendUint32(dst, op.DBID)
 			dst = be.AppendUint32(dst, op.StoreID)
+			if op.Type == OpSetHorizon {
+				dst = be.AppendUint64(dst, op.Horizon)
+				continue
+			}
 			dst = be.AppendUint16(dst, uint16(len(op.Key)))
 			dst = append(dst, op.Key...)
 			if op.Type == OpPut {
@@ -117,6 +126,19 @@ func bodyLen(g Group) (int, error) {
 		}
 		size += 2
 		for j, op := range b.Ops {
+			if op.Type == OpSetHorizon {
+				if len(g.Batches) > 1 || len(b.Ops) > 1 {
+					return 0, invalid("batch %d op %d: a SetHorizon is not alone", i, j)
+				}
+				if op.DBID != 0 || op.StoreID != 0 || op.Key != nil || op.Value != nil || op.Horizon == 0 {
+					return 0, invalid("batch %d op %d: a SetHorizon needs only a horizon", i, j)
+				}
+				size += horizonLen
+				continue
+			}
+			if op.Horizon != 0 {
+				return 0, invalid("batch %d op %d: a horizon in op type %d", i, j, op.Type)
+			}
 			if len(op.Key) == 0 || len(op.Key) > math.MaxUint16 {
 				return 0, invalid("batch %d op %d: key of %d bytes, want 1 to %d",
 					i, j, len(op.Key), math.MaxUint16)
@@ -165,7 +187,7 @@ func DecodeGroup(body []byte) (Group, error) {
 	}
 	g.Batches = make([]Batch, count)
 	for i := range g.Batches {
-		ops, err := d.batch()
+		ops, err := d.batch(count)
 		if err != nil {
 			return Group{}, fmt.Errorf("batch %d: %w", i, err)
 		}
@@ -227,8 +249,8 @@ func (d *decoder) u64() uint64 {
 	return 0
 }
 
-// batch decodes one batch: op_count, then its ops.
-func (d *decoder) batch() ([]Op, error) {
+// batch decodes one of the batches of a group: op_count, then its ops.
+func (d *decoder) batch(batches int) ([]Op, error) {
 	count := int(d.u16())
 	switch {
 	case d.short:
@@ -244,6 +266,9 @@ func (d *decoder) batch() ([]Op, error) {
 		if err != nil {
 			return nil, fmt.Errorf("op %d: %w", i, err)
 		}
+		if op.Type == OpSetHorizon && (batches > 1 || count > 1) {
+			return nil, corrupt("op %d: a SetHorizon is not alone", i)
+		}
 		ops[i] = op
 	}
 	return ops, nil
@@ -252,6 +277,13 @@ func (d *decoder) batch() ([]Op, error) {
 // op decodes one op.
 func (d *decoder) op() (Op, error) {
 	op := Op{Type: OpType(d.u8()), DBID: d.u32(), StoreID: d.u32()}
+	if op.Type == OpSetHorizon {
+		op.Horizon = d.u64()
+		if d.short || op.DBID != 0 || op.StoreID != 0 || op.Horizon == 0 {
+			return Op{}, corrupt("bad SetHorizon: db %d, store %d, horizon %d", op.DBID, op.StoreID, op.Horizon)
+		}
+		return op, nil
+	}
 	keyLen := int(d.u16())
 	switch {
 	case d.short:

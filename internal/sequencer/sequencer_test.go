@@ -127,6 +127,7 @@ func TestBadBatchIsRefusedAlone(t *testing.T) {
 		"no ops":             nil,
 		"empty key":          {op, noKey},
 		"unknown type":       {badType},
+		"set horizon":        {{Type: record.OpSetHorizon, Horizon: 1}},
 		"too big":            {big},
 		"same key twice":     {op, op},
 		"put and delete key": {op, del},
