@@ -47,6 +47,14 @@ linters:
             - $gostd
             - github.com/fredcamps/klebase/internal/record$
             - github.com/fredcamps/klebase/internal/sim$
+        checkpoint:
+          list-mode: strict
+          files: ["**/internal/checkpoint/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/internal/engine$
+            - github.com/fredcamps/klebase/internal/mvcc$
+            - github.com/fredcamps/klebase/internal/sim$
         sequencer:
           list-mode: strict
           files: ["**/internal/sequencer/*.go", "!$test"]
