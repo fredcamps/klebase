@@ -55,6 +55,18 @@ linters:
             - github.com/fredcamps/klebase/internal/engine$
             - github.com/fredcamps/klebase/internal/mvcc$
             - github.com/fredcamps/klebase/internal/sim$
+        node:
+          list-mode: strict
+          files: ["**/internal/node/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/internal/checkpoint$
+            - github.com/fredcamps/klebase/internal/engine$
+            - github.com/fredcamps/klebase/internal/mvcc$
+            - github.com/fredcamps/klebase/internal/record$
+            - github.com/fredcamps/klebase/internal/sequencer$
+            - github.com/fredcamps/klebase/internal/sim$
+            - github.com/fredcamps/klebase/internal/wal$
         sequencer:
           list-mode: strict
           files: ["**/internal/sequencer/*.go", "!$test"]
