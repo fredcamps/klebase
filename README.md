@@ -7,8 +7,9 @@ asynchronous read replica, all tested by deterministic crash simulation.
 
 > **Status:** work in progress. Built and tested: the log with crash recovery,
 > the tree with old versions, the sequencer with group commit and conditions,
-> and checkpoints. Not built yet: deleting old log files, garbage collection,
-> the server, users, the replica and the web UI. See [milestones](docs/MILESTONES.md).
+> and checkpoints, with old log files deleted. Not built yet: garbage collection
+> of old versions, the server, users, the replica and the web UI. See
+> [milestones](docs/MILESTONES.md).
 
 ## Why this exists
 

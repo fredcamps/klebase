@@ -368,13 +368,13 @@ Deliverables
 - [ ] `sim.Clock` and deterministic scheduling (evaluate the standard library's
       `testing/synctest`) for group timers and task budgets; full-disk fault; MemFS rename
       survives a crash only after a directory Sync
-- [ ] `internal/node`: startup recovery, checkpoint writer, WAL retention (known issue 31)
-- [ ] Checkpoints with CRC footer; keep two; recovery = checkpoint + WAL replay
+- [x] `internal/node`: startup recovery, checkpoint writer, WAL retention (known issue 31)
+- [x] Checkpoints with CRC footer; keep two; recovery = checkpoint + WAL replay
 - [x] WAL rotation at 64 MiB (create, sync file, sync directory; never
       recycled); recovery across segments (a bad frame in an earlier segment is
       `ErrCorrupt`); a crash or failed Sync during rotation is recovered; lifts the M1
       single-segment rule (the name-equals-header rule stays)
-- [ ] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor)
+- [x] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor); 1 GiB, a constant
 - [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6, 7, 15–17, 27, 31, 41, 42, 44, 45, 52, 54 and 56 in ARCHITECTURE.md before coding
       (issue 15: OUT_OF_RANGE for L < gc_horizon covers only `unmodified_since`; tests:
       a live newest version with begin_lsn < gc_horizon passes `expected_version`; a key

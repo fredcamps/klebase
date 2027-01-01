@@ -14,7 +14,8 @@ In: open and close a database directory, choose a checkpoint, the checkpoint tim
 change in `internal/sequencer` that lets it open a database that is not empty.
 
 Not here:
-- deleting old checkpoints and log segments, and `max_wal_bytes` (the next step)
+- deleting old checkpoints and log segments, and a checkpoint when the log is large
+  (retention.md)
 - garbage collection, the time index and the catalog (M3 part 4)
 - a replica whose log starts after a checkpoint (M4a)
 
@@ -92,7 +93,7 @@ Verification (broken versions, run by hand, not committed)
 ## Decisions
 
 - N-D1 (2027-01-01): read the whole log and skip old groups, instead of not opening old
-  segments. It still finds damage in them, and the next step deletes most of them.
+  segments. It still finds damage in them, and old ones are deleted (retention.md).
 - N-D2 (2027-01-01): refuse to start when the log ends before a checkpoint. Known issue 44
   proposed to continue after the checkpoint, but that leaves a hole in the log, so an
   older checkpoint could not be used with it. M4a decides again for a re-seeded replica.
@@ -101,9 +102,6 @@ Verification (broken versions, run by hand, not committed)
 
 ## Limits (documented, not bugs)
 
-- Startup reads every log file until the next step deletes old ones.
 - Opening the log may cut a damaged last frame before N4 refuses to start. The checkpoint
   still has that data, but repair is manual.
-- The crash loop uses one log segment, because the 64 MiB limit can only be changed in
-  the tests of `internal/wal`, which already crash during rotation.
 - Two processes can open the same directory: there is no lock yet.

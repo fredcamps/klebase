@@ -1,6 +1,6 @@
 # Spec: retention, deleting old checkpoints and log segments (M3)
 
-Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: done (2027-01-01) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tier 4, known issues 16 and 52
 
 ## Goal
@@ -81,7 +81,7 @@ Early checkpoint
 
 Verification (broken versions, run by hand, not committed)
 - Floor = the newest checkpoint: tests 3, 4 and 7 fail.
-- Counting a checkpoint whose Write failed: test 3 fails.
+- Counting a checkpoint whose Write failed: tests 3 and 7 fail.
 - No hole allowed: tests 2 and 7 fail.
 - Any hole allowed: test 2 fails.
 - Deleting the last segment: test 1 fails.

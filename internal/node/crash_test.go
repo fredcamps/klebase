@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -22,8 +25,8 @@ import (
 )
 
 const (
-	crashRounds     = 6  // rounds of open, work, crash per seed
-	minSeedsToCount = 50 // below this, a path may legitimately never run
+	crashRounds     = 6   // rounds of open, work, crash per seed
+	minSeedsToCount = 200 // below this, a path may legitimately never run: holes are rare
 )
 
 // seedCount returns how many seeds a randomized test runs: KLEBASE_SEEDS, or 200.
@@ -95,13 +98,15 @@ func (f *faultFS) SyncDir() error {
 	return f.MemFS.SyncDir()
 }
 
-// Spec test 9: random commits, ticks, faults, crashes and damaged checkpoints never lose
-// an answered batch, and every LSN reads as in the model.
+// Spec test 9 and retention spec test 7: random commits, ticks, faults, crashes, clean-ups
+// and damaged checkpoints never lose an answered batch, and every LSN reads as in the
+// model. Segments are small, so the log rotates and old ones are deleted.
 func TestCrashLoop(t *testing.T) {
 	stats := map[string]int{
 		"no checkpoint": 0, "newest used": 0, "older used": 0, "all damaged": 0,
-		"checkpoint written": 0, "checkpoint failed": 0, "unknown kept": 0, "unknown lost": 0,
-		"closed": 0, "restart": 0, "power loss": 0,
+		"checkpoint written": 0, "checkpoint failed": 0, "early checkpoint": 0,
+		"clean-up": 0, "clean-up failed": 0, "log after LSN 1": 0, "hole": 0,
+		"unknown kept": 0, "unknown lost": 0, "closed": 0, "restart": 0, "power loss": 0,
 	}
 	seeds := seedCount(t)
 	for seed := range uint64(seeds) {
@@ -120,19 +125,37 @@ func TestCrashLoop(t *testing.T) {
 	}
 }
 
+// files is what the test knows about the files of one database.
+type files struct {
+	damaged  map[uint64]bool // checkpoints that had a bit flipped
+	good     map[uint64]bool // saved ones without damage: no crash may lose them
+	floor    uint64          // the log is complete only after this LSN
+	last     uint64          // the checkpoint this process loaded or wrote last
+	saved    uint64          // the one this process wrote last; 0 is none
+	segments []string        // every segment there ever was, sorted
+}
+
 func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 	rng := rand.New(rand.NewPCG(seed, 0x6e6f6465))
 	fsys := newFaultFS(seed)
-	var history []record.Batch   // history[i] must be at LSN i+1
-	var unknown []record.Batch   // the batch whose Submit returned ErrUnknown, if any
-	damaged := map[uint64]bool{} // checkpoints that had a bit flipped
+	segmentLen := 1 + rng.Int64N(6000)
+	var history []record.Batch // history[i] must be at LSN i+1
+	var unknown []record.Batch // the batch whose Submit returned ErrUnknown, if any
+	known := files{damaged: map[uint64]bool{}, good: map[uint64]bool{}}
 
 	for range crashRounds {
-		skipped := damageCheckpoints(t, fsys.MemFS, rng, damaged, stats)
+		known.damage(t, fsys.MemFS, rng)
+		skipped := known.check(t, fsys.MemFS, stats)
 		fsys.arm(0)
-		n, reports := start(t, fsys)
+		var reports bytes.Buffer
+		n, err := node.OpenLimit(fsys, sim.NewSeededRand(rng.Uint64()), btree.Empty(),
+			slog.New(slog.NewTextHandler(&reports, nil)), segmentLen)
+		if err != nil {
+			t.Errorf("open: %v", err)
+			return
+		}
 		if got := bytes.Count(reports.Bytes(), []byte("\n")); got != skipped {
-			t.Errorf("%d reports, want %d:\n%s", got, skipped, reports)
+			t.Errorf("%d reports, want %d:\n%s", got, skipped, &reports)
 		}
 		switch got := n.Snapshot().LSN(); {
 		case got == uint64(len(history)):
@@ -152,15 +175,18 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		wantState(t, n, history, last)
 		wantState(t, n, history, rng.Uint64N(last+1))
 
-		for range rng.IntN(8) {
+		for range rng.IntN(16) {
 			fail := 0
 			if rng.IntN(4) == 0 {
-				fail = 1 + rng.IntN(7) // a commit has 2 of these calls, a checkpoint 5 and a clean-up
+				fail = 1 + rng.IntN(12) // a commit has 2 to 5 of these calls, a tick more
 			}
 			reports.Reset() // before arm: its lock orders this before a report of the timer
 			fsys.arm(fail)
-			if rng.IntN(3) == 0 {
-				tick(t, fsys, n, reports, stats)
+			if rng.IntN(4) == 0 {
+				known.tick(t, fsys, n, rng, &reports, stats)
+				if fsys.failed && rng.IntN(2) == 0 {
+					break // crash in the middle of a checkpoint or a clean-up
+				}
 				continue
 			}
 			b := randomBatch(rng)
@@ -174,6 +200,9 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			default:
 				t.Errorf("submit = %d, %v after LSN %d", lsn, err, len(history))
 			}
+			known.segments = append(known.segments, segmentNames(t, fsys)...)
+			slices.Sort(known.segments)
+			known.segments = slices.Compact(known.segments)
 		}
 		fsys.arm(0)
 
@@ -192,56 +221,118 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 	}
 }
 
-// tick waits 5 minutes. Without a fault, the newest commit must be in a checkpoint; a
-// fault must be reported once.
-func tick(t *testing.T, fsys *faultFS, n *node.Node, reports *bytes.Buffer, stats map[string]int) {
+// segmentNames returns the log files in fsys.
+func segmentNames(t *testing.T, fsys sim.FS) []string {
 	t.Helper()
-	sleep(5 * time.Minute)
-	if fsys.failed {
-		stats["checkpoint failed"]++
-		if bytes.Count(reports.Bytes(), []byte("\n")) != 1 {
-			t.Errorf("reports %q after a failed checkpoint, want one", reports)
-		}
-		return
+	names, err := fsys.List()
+	if err != nil {
+		t.Fatal(err)
 	}
-	lsn := n.Snapshot().LSN()
-	if lsn == 0 {
-		return
-	}
-	if _, err := checkpoint.Read(fsys, lsn, btree.Empty()); err != nil || reports.Len() > 0 {
-		t.Errorf("no checkpoint at LSN %d after a tick: %v, reports %q", lsn, err, reports)
-	}
-	stats["checkpoint written"]++
+	return slices.DeleteFunc(names, func(name string) bool { return !strings.HasSuffix(name, ".wal") })
 }
 
-// damageCheckpoints flips a bit in some of the newest checkpoints. It returns how many
-// Open must skip. A checkpoint that never had a flipped bit must be good.
-func damageCheckpoints(t *testing.T, mem *sim.MemFS, rng *rand.Rand, damaged map[uint64]bool,
+// tick waits for one try to write a checkpoint: 10 seconds if the log is large, else 5
+// minutes, or 10 seconds without a try. If one is due and does not fail, the newest commit
+// must be in it. A fault must be reported once.
+func (k *files) tick(t *testing.T, fsys *faultFS, n *node.Node, rng *rand.Rand, reports *bytes.Buffer,
 	stats map[string]int,
-) (skipped int) {
+) {
+	t.Helper()
+	large := len(segmentNames(t, fsys)) >= 16
+	wait := 5 * time.Minute
+	if large || rng.IntN(4) == 0 {
+		wait = 10 * time.Second // at most 15 in a round, so they never reach a 5-minute tick
+	}
+	lsn := n.Snapshot().LSN()
+	due := lsn != k.last && (large || wait == 5*time.Minute)
+	sleep(wait)
+	failedWrite := strings.Contains(reports.String(), "checkpoint failed")
+	failedCleanUp := strings.Contains(reports.String(), "clean-up failed")
+	want := 0
+	if fsys.failed {
+		want = 1
+	}
+	if bytes.Count(reports.Bytes(), []byte("\n")) != want || fsys.failed && !failedWrite && !failedCleanUp {
+		t.Errorf("reports %q, want %d", reports, want)
+	}
+	if failedWrite {
+		stats["checkpoint failed"]++
+	}
+	if !due || failedWrite {
+		return
+	}
+	if _, err := checkpoint.Read(fsys, lsn, btree.Empty()); err != nil {
+		t.Errorf("no checkpoint at LSN %d after a tick: %v", lsn, err)
+	}
+	stats["checkpoint written"]++
+	if large {
+		stats["early checkpoint"]++
+	}
+	if failedCleanUp {
+		stats["clean-up failed"]++
+	}
+	if k.saved > 0 {
+		k.floor = k.saved
+		stats["clean-up"]++
+	}
+	k.last, k.saved, k.good[lsn] = lsn, lsn, true
+	delete(k.damaged, lsn)
+}
+
+// damage flips a bit in some of the newest checkpoints. After a clean-up it leaves a good
+// one that the log can continue from.
+func (k *files) damage(t *testing.T, mem *sim.MemFS, rng *rand.Rand) {
 	t.Helper()
 	lsns, err := checkpoint.List(mem)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rng.IntN(3) == 0 {
-		for _, lsn := range lsns[:rng.IntN(len(lsns)+1)] {
-			f, err := mem.Open(ckptName(lsn))
-			if err != nil {
-				t.Fatal(err)
+	if rng.IntN(3) > 0 {
+		return
+	}
+	for _, lsn := range lsns[:rng.IntN(len(lsns)+1)] {
+		others := 0
+		for good := range k.good {
+			if good != lsn && good >= k.floor {
+				others++
 			}
-			size, err := f.Size()
-			if err := errors.Join(err, f.Close(), mem.FlipBit(ckptName(lsn), rng.Int64N(size*8))); err != nil {
-				t.Fatal(err)
-			}
-			damaged[lsn] = true
+		}
+		if k.floor > 0 && others == 0 {
+			continue
+		}
+		f, err := mem.Open(ckptName(lsn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		size, err := f.Size()
+		if err := errors.Join(err, f.Close(), mem.FlipBit(ckptName(lsn), rng.Int64N(size*8))); err != nil {
+			t.Fatal(err)
+		}
+		k.damaged[lsn] = true
+		delete(k.good, lsn)
+	}
+}
+
+// check looks at the files before a start. Every saved checkpoint that the clean-up keeps
+// is there, and one without a flipped bit is good. It returns how many Open must skip.
+func (k *files) check(t *testing.T, mem *sim.MemFS, stats map[string]int) (skipped int) {
+	t.Helper()
+	lsns, err := checkpoint.List(mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for lsn := range k.good {
+		if lsn >= k.floor && !slices.Contains(lsns, lsn) {
+			t.Errorf("saved checkpoint %d is gone: %v, floor %d", lsn, lsns, k.floor)
 		}
 	}
+	k.last, k.saved = 0, 0
 	for _, lsn := range lsns {
 		if _, err := checkpoint.Read(mem, lsn, btree.Empty()); err == nil {
+			k.last = lsn
 			break
-		} else if !errors.Is(err, checkpoint.ErrCorrupt) || !damaged[lsn] {
-			t.Errorf("checkpoint at LSN %d, bit flipped %v: %v", lsn, damaged[lsn], err)
+		} else if !errors.Is(err, checkpoint.ErrCorrupt) || !k.damaged[lsn] {
+			t.Errorf("checkpoint at LSN %d, bit flipped %v: %v", lsn, k.damaged[lsn], err)
 		}
 		skipped++
 	}
@@ -254,6 +345,20 @@ func damageCheckpoints(t *testing.T, mem *sim.MemFS, rng *rand.Rand, damaged map
 		stats["older used"]++
 	default:
 		stats["all damaged"]++
+	}
+
+	present := segmentNames(t, mem)
+	k.segments = slices.DeleteFunc(k.segments, func(name string) bool { // never saved
+		return name > fmt.Sprintf("00000001-%016x.wal", k.floor) && !slices.Contains(present, name)
+	})
+	if len(present) > 0 && present[0] != walName {
+		stats["log after LSN 1"]++
+	}
+	for _, name := range k.segments {
+		if len(present) > 0 && name > present[0] && !slices.Contains(present, name) {
+			stats["hole"]++
+			break
+		}
 	}
 	return skipped
 }
