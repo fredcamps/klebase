@@ -14,7 +14,8 @@ const (
 	crashRounds     = 5 // rounds of open, append, crash per seed
 	maxAppends      = 8 // appends per round
 	maxValueLen     = 6000
-	minSeedsToCount = 50 // below this, a path may legitimately never run
+	maxLimit        = 30_000 // of a segment, so that logs rotate
+	minSeedsToCount = 50     // below this, a path may legitimately never run
 )
 
 // How a round ends.
@@ -28,6 +29,7 @@ const (
 // crashStats counts how often each path ran, so the loop cannot pass vacuously.
 type crashStats struct {
 	adopted, dropped, openErrors, restarts, powerLosses, tornWrites, failedSyncs int
+	rotations, failedRotations                                                   int
 }
 
 // randomGroup builds a group at lsn: 1-3 batches of 1-4 Puts and Deletes, with
@@ -91,10 +93,11 @@ func crash(mem *sim.MemFS, rng *rand.Rand, stats *crashStats) {
 	stats.powerLosses++
 }
 
-// Spec test 20: random groups, random faults and random crashes never lose an
+// Spec tests 20 and 28: random groups, random faults and random crashes never lose an
 // acknowledged group. Recovery returns the acknowledged groups plus at most the
 // one whose outcome was unknown, byte for byte, or an injected I/O error; it never
-// returns ErrCorrupt (the loop has no bit flips).
+// returns ErrCorrupt (the loop has no bit flips). Segments are small, so crashes also
+// hit rotations.
 func TestCrashLoop(t *testing.T) {
 	var stats crashStats
 	seeds := seedCount(t)
@@ -107,7 +110,8 @@ func TestCrashLoop(t *testing.T) {
 			"pending group adopted": stats.adopted, "pending group dropped": stats.dropped,
 			"open error": stats.openErrors, "restart": stats.restarts,
 			"power loss": stats.powerLosses, "torn write": stats.tornWrites,
-			"failed sync": stats.failedSyncs,
+			"failed sync": stats.failedSyncs, "rotation": stats.rotations,
+			"failed rotation": stats.failedRotations,
 		} {
 			if n == 0 {
 				t.Errorf("path %q never ran", name)
@@ -122,6 +126,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []
 	mem := sim.NewMemFS(seed)
 	ids := sim.NewSeededRand(seed)
 	rng := rand.New(rand.NewPCG(seed, 0x6B6C6273))
+	limit := 1 + rng.Int64N(maxLimit)
 	var acked []record.Group
 	var pending *record.Group // the group whose Append returned "outcome unknown"
 
@@ -132,7 +137,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []
 			mem.SetFaults(sim.FailNth(op, 1+rng.IntN(2)))
 		}
 		var replayed []record.Group
-		l, err := Open(mem, ids, func(g record.Group) error {
+		l, err := openLimit(mem, ids, limit, func(g record.Group) error {
 			replayed = append(replayed, g)
 			return nil
 		})
@@ -191,7 +196,15 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []
 		}
 		for range appends {
 			g := randomGroup(rng, l.NextLSN())
+			segments := len(names(t, mem))
 			err := l.Append(g)
+			rotated := len(names(t, mem)) > segments
+			if rotated && err == nil {
+				stats.rotations++
+			}
+			if rotated && l.size == headerLen { // the group was not written
+				stats.failedRotations++
+			}
 			if err == nil {
 				acked = append(acked, g)
 				continue

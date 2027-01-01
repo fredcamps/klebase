@@ -1,6 +1,6 @@
 # Spec: internal/wal, the write-ahead log (M1, rotation in M3)
 
-Status: M1 done (2026-12-27); rotation (G1-G8, tests 23-28) draft ·
+Status: M1 done (2026-12-27); rotation (G1-G8, tests 23-28) done (2027-01-01) ·
 Milestone: M1, M3 · Source: docs/MILESTONES.md "M1" (frame format, recovery, Append, segment
 file, "Done when") and "M3" (rotation), docs/ARCHITECTURE.md Tier 4 (WAL)
 

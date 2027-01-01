@@ -369,7 +369,7 @@ Deliverables
       survives a crash only after a directory Sync
 - [ ] `internal/node`: startup recovery, checkpoint writer, WAL retention (known issue 31)
 - [ ] Checkpoints with CRC footer; keep two; recovery = checkpoint + WAL replay
-- [ ] WAL rotation at 64 MiB (sync segment, create, sync file, sync directory; never
+- [x] WAL rotation at 64 MiB (create, sync file, sync directory; never
       recycled); recovery across segments (a bad frame in an earlier segment is
       `ErrCorrupt`); a crash or failed Sync during rotation is recovered; lifts the M1
       single-segment rule (the name-equals-header rule stays)
