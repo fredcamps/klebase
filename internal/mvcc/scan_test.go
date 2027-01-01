@@ -38,7 +38,8 @@ func seedCount(t *testing.T) int {
 type history []map[string]string
 
 // TestReadsMatchModel checks criterion 3: after random groups, Get and Scan at
-// every LSN, and Newest, give the same answers as the model.
+// every LSN, and Newest, give the same answers as the model,
+// also in a restored copy.
 func TestReadsMatchModel(t *testing.T) {
 	for seed := range uint64(seedCount(t)) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
@@ -68,6 +69,13 @@ func TestReadsMatchModel(t *testing.T) {
 			}
 
 			s := d.Snapshot()
+			if seed%2 == 1 { // read from a restored copy instead
+				restored, err := mvcc.Restore(btree.Empty(), s.LSN(), 0, s.Entries(t.Context()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				s = restored.Snapshot()
+			}
 			for range 50 {
 				key := randomKey(r)
 				lsn, live, err := s.Newest(t.Context(), userDB, users, []byte(key))
