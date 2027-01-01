@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/fredcamps/klebase/internal/engine"
 	"github.com/fredcamps/klebase/internal/keys"
@@ -45,6 +46,9 @@ type Snapshot struct {
 	tree      engine.Snapshot
 	lsn       uint64
 	gcHorizon uint64 // reads below it are refused; 0 if it never moved
+
+	second  int64    // of the newest commit, in Unix time (clock spec, I1)
+	samples []Sample // for the seconds before it
 }
 
 // New returns a database at LSN 0 that stores its entries in empty.
@@ -88,11 +92,16 @@ func (d *DB) Apply(g record.Group) error {
 			muts = append(muts, engine.Mutation{Key: key, Value: value})
 		}
 	}
+	second := time.UnixMilli(g.CommitUnixMs).Unix() // rounds down, also before 1970
+	samples, err := cur.nextSamples(second, horizon)
+	if err != nil {
+		return err
+	}
 	tree, err := cur.tree.Apply(muts)
 	if err != nil {
 		return fmt.Errorf("mvcc: apply LSN %d: %w", g.FirstLSN, err)
 	}
-	d.current.Store(&Snapshot{tree: tree, lsn: lsn, gcHorizon: horizon})
+	d.current.Store(&Snapshot{tree: tree, lsn: lsn, gcHorizon: horizon, second: second, samples: samples})
 	return nil
 }
 

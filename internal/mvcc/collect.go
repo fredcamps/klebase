@@ -73,7 +73,9 @@ func (d *DB) Collect(cur Cursor, limit int) (next Cursor, done bool, err error) 
 		if err != nil {
 			return Cursor{}, false, fmt.Errorf("mvcc: collect: %w", err)
 		}
-		d.current.Store(&Snapshot{tree: tree, lsn: s.lsn, gcHorizon: s.gcHorizon})
+		after := *s
+		after.tree = tree
+		d.current.Store(&after)
 	}
 	return cur, done, nil
 }
