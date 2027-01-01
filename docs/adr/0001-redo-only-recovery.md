@@ -1,7 +1,7 @@
 # 1. Redo-only recovery, not ARIES
 
-Status: accepted, recorded 2026-12-28. Log replay is built (M1); applying it to the tree
-comes in M2 and M3.
+Status: accepted, recorded 2026-12-28. Built: log replay (M1) and
+applying it to the tree (M2, M3).
 
 ## Context
 
@@ -19,7 +19,7 @@ applied to the tree. Recovery replays whole frames in order. There is no undo.
 - Good: no undo pass and no compensation records, so less recovery code to get wrong.
 - Good: recovery and the replica can share the same apply code.
 - Bad: a group must fit in memory and in one 8 MiB frame.
-- Bad: until checkpoints exist (M3), a restart replays the whole log.
+- Bad: until checkpoints are built (M3), a restart replays the whole log.
 
 ## Alternatives
 

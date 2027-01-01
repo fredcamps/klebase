@@ -70,7 +70,7 @@ func (l *Log) Close() error
   err)`).
 - `ErrPoisoned`: a write or Sync failed; wraps the first such error.
 - `ErrBadLSN`: `Append` got a group whose `FirstLSN` is not `NextLSN()`.
-- A `Log` is not safe for concurrent use; the sequencer (M2) is its only writer.
+- A `Log` is not safe for concurrent use; the sequencer is its only writer.
 
 ## Rules
 

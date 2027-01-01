@@ -1,6 +1,6 @@
 # 5. One writer and one log for the database
 
-Status: accepted, recorded 2026-12-28. The log is built (M1); the sequencer comes in M3.
+Status: accepted, recorded 2026-12-28. Built: the log (M1) and the sequencer (M3).
 
 ## Context
 

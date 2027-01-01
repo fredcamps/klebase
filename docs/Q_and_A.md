@@ -413,7 +413,7 @@ Because the bad frame's len is exactly what may be damaged. Jumping by it could
 land in the middle of a body, or skip over a valid frame, and then recovery would
 call real corruption a torn tail and truncate acknowledged groups. Trying every
 offset depends on no damaged byte. It is affordable: cheap filters (len fits,
-fmt byte matches) leave few candidates, only candidates get a CRC, and from M3 the
+fmt byte matches) leave few candidates, only candidates get a CRC, and the
 64 MiB segment cap bounds the scan.
 </details>
 
@@ -477,16 +477,16 @@ batches of a group but not others would need two frames per group, which is why
 the design never splits one.
 </details>
 
-### 41. Why must a crash after a failed Sync be a power loss in the M1 model, never a restart? (M1, specs/sim-memfs.md › R9)
+### 41. Why is a restart after a failed Sync dangerous? (M1–M3, specs/sim-memfs.md › R9, R18)
 <details><summary>Answer</summary>
 
 Because of what a failed fsync leaves on Linux: the pages can be marked clean
 while their bytes never reached the disk. A restarted process then reads those
 bytes from the page cache, and a plain Sync persists nothing, since the kernel
-thinks they are clean. MemFS does not model clean-but-not-durable pages, so a
-restart there would look safer than reality. Allowing only a power loss after a
-failed Sync keeps the model honest; M3 handles the real case by rewriting the
-last segment in place before the first append (known issue 22).
+thinks they are clean. A later power loss then removes bytes that the new process
+already trusted. Recovery prevents this by rewriting the last segment in place, so
+the next Sync really saves it. In M1, MemFS could not model such pages and allowed
+only a power loss here; since M3 it models them, and the crash loop restarts too.
 </details>
 
 ### 42. Why does the crash loop fail when a path never ran, even if every assertion passed? (M1, internal/wal crash_test.go)
@@ -1062,7 +1062,7 @@ All three are appends. A group of batches becomes one frame at the end of the
 log, with one write and one fsync. Then the tree in memory gets a new version,
 and each client gets its LSN. An update adds a version and a delete adds a
 tombstone, so old data is never changed. The cost is a log that grows until
-checkpoints and rotation can remove old parts.
+checkpoints let us delete its old segments.
 </details>
 
 ### 100. How does group commit work without a timer? (M3, specs/sequencer.md › S-D1)
@@ -1088,6 +1088,6 @@ never reached the log: send it again after the restart.
 After a failed fsync, Linux can call unsaved pages clean, so the next fsync
 succeeds without saving them. When the simulated disk learned this, the crash
 loop failed: after a restart and a power loss, the log had a hole before
-acknowledged groups. Recovery now rewrites the whole log and syncs it before
-new writes.
+acknowledged groups. Recovery now rewrites the last log file and syncs it
+before new writes.
 </details>

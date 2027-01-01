@@ -111,8 +111,8 @@ rays, firmware bugs). A checksum detects it.
 **fsyncgate.** A 2018 discovery (from PostgreSQL) that after a failed fsync
 Linux marks the pages "clean", so a later fsync succeeds without writing
 them. Retrying fsync is therefore not safe.
-*Example:* Klebase never retries a failed sync: it stops writing, and (from
-M3) on restart it rewrites the last segment before syncing again.
+*Example:* Klebase never retries a failed sync: it stops writing, and on
+restart it rewrites the last segment before syncing again.
 
 **Crash model.** The list of things a crash is assumed to be able to do. Tests
 simulate exactly this list.
@@ -199,16 +199,16 @@ rebuilds the state.
 *Example:* `Put("user:42", "Ana")` is first appended to the WAL; only after
 the sync does the tree change.
 In Klebase (`internal/wal`, M1): `Append` writes one group as one frame with one
-write and one Sync; `Open` recovers the log, rewrites and Syncs it, then
-replays it. One segment in M1; the crash loop proves no acknowledged group is
+write and one Sync; `Open` recovers the log, rewrites and Syncs its last
+segment, then replays it. The crash loop proves no acknowledged group is
 lost over 10,000 seeds.
 
 **Frame.** One record in the WAL: `[length | checksum | body]`. In Klebase, one
 frame holds one whole group of batches.
 *Example:* 50 client writes that wait during one fsync become one frame.
 
-**Segment.** One WAL file. M1 uses a single segment; from M3 the log rotates
-to a new segment every 64 MiB.
+**Segment.** One WAL file, at most 64 MiB. When the next frame does not fit, the
+log rotates: it starts a new segment.
 *Example:* `00000001-0000000000000001.wal` = timeline 1, first LSN 1.
 
 **Segment header.** The fixed 29 bytes at the start of a segment (magic
@@ -650,7 +650,7 @@ log (M7).
 
 **Deterministic simulation testing (DST).** Running the system against a fake
 disk, clock and network controlled by one random seed, so every run, including
-its crashes, can be replayed exactly. In M1 Klebase simulates only the disk
+its crashes, can be replayed exactly. So far Klebase simulates only the disk
 (MemFS). It finds only the failures its model includes.
 *Example:* seed 4711 crashes during the 37th write; running seed 4711 again
 crashes in exactly the same place.

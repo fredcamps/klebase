@@ -1,7 +1,7 @@
 # 3. Optimistic concurrency control, not locks
 
-Status: accepted, recorded 2026-12-28. Not built yet (Batch conditions in M3, SDK
-transactions in M4a).
+Status: accepted, recorded 2026-12-28. Batch conditions are built (M3); SDK
+transactions come in M4a.
 
 ## Context
 

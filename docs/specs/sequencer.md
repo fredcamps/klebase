@@ -11,7 +11,7 @@ Writes that wait during one fsync share the next one.
 
 ```go
 func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequencer, error)
-func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (lsn uint64, err error)
+func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (lsn uint64, err error)
 func (s *Sequencer) Close() error
 ```
 
@@ -57,5 +57,5 @@ func (s *Sequencer) Close() error
 
 ## Limits
 
-- No conditions, stores, GC or checkpoints yet (M3 parts 2 to 4).
+- Conditions are in conditions.md. No stores, GC or checkpoints yet (M3 parts 3 and 4).
 - A disk that hangs also holds every accepted Submit.

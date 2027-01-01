@@ -5,8 +5,10 @@ stay correct when machines crash: a write-ahead log, a copy-on-write B+tree
 with snapshot reads, a single-writer transaction sequencer, and an
 asynchronous read replica, all tested by deterministic crash simulation.
 
-> **Status:** work in progress. See [milestones](docs/MILESTONES.md) for
-> what is done and what is next.
+> **Status:** work in progress. Built and tested: the log with crash recovery,
+> the tree with old versions, and the sequencer with group commit and
+> conditions. Not built yet: checkpoints, the server, users, the replica and
+> the web UI. See [milestones](docs/MILESTONES.md).
 
 ## Why this exists
 
@@ -70,8 +72,8 @@ Full design and the reasoning behind each choice:
 
 ## Guarantees
 
-Each guarantee is checked by a simulation test over thousands of seeds.
-Status per guarantee is tracked in [milestones](docs/MILESTONES.md).
+Each guarantee is checked by a simulation test over thousands of seeds, once
+its part is built (the last one comes with the replica, M4a).
 
 - An acknowledged write is never lost after a crash. (A bit flip in the very last
   synced log frame is indistinguishable from a torn write; see the architecture.)

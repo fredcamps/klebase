@@ -1,6 +1,6 @@
 # 4. A copy-on-write B+tree, not an LSM tree
 
-Status: accepted, recorded 2026-12-28. In progress (M2, in memory); on disk in M6.
+Status: accepted, recorded 2026-12-28. Built in memory (M2); on disk in M6.
 
 ## Context
 

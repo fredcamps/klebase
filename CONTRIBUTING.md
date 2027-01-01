@@ -68,8 +68,8 @@ type(scope): short summary
 
 - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`
 - Scopes: `record`, `wal`, `sim`, `keys`, `engine`, `btree`, `mvcc`, `catalog`,
-  `checkpoint`, `seq`, `gc`, `repl`, `auth`, `api`, `client`, `bff`, `web`, `oracle`,
-  `docs`, `build`, `ci`
+  `checkpoint`, `sequencer`, `gc`, `repl`, `auth`, `api`, `client`, `bff`, `web`, `oracle`,
+  `specs`, `docs`, `build`, `ci`
 - Subject: lowercase, imperative mood, under 72 characters, no period
 - Body: optional; a short bullet list explaining *why*, only when it matters
 

@@ -285,7 +285,7 @@ terms `catalog` sits below the sequencer.
    reads     local, any node: one mvcc snapshot; Get and Scan at X, no locks
    remote    pkg/client routes writes → primary, reads → any node with AT_LEAST; the
              replica executes the primary's frames with the same mvcc.Apply
-   tasks     GC, drop sweeps and checkpoints as budgeted maintenance steps
+   tasks     GC and drop sweeps as budgeted maintenance steps; checkpoints in the background
         │
         ▼
 4. STORAGE ENGINE                                                (blueprint tiers 3 and 4)
@@ -496,15 +496,16 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
                                                ▼
 ====================================================================================================
 [ TIER 3: EXECUTION ENGINE (writes): SEQUENCER, one goroutine; nothing else changes the tree ]
-  Input queue of three group kinds:
+  Input queue of two group kinds:
 
   A) CLIENT WRITE GROUP (every Batch waiting when the previous group ends, up to the frame limits; no timer)
      1. validate each Batch against  committed state ∪ writes accepted earlier in this group
         conflict → that Batch gets ABORTED; accepted → its writes join the group overlay
         a Batch that would push the frame past max_frame_bytes closes the group first and is
-        validated in the next one; a Batch with no writes is checked against committed state
-        only (never the overlay) and answered at once with token = applied_lsn, without an
-        LSN; a group with no accepted Batch is never written
+        validated in the next one; a Batch with no writes is refused until the SDK needs it
+        (M4a): then it is checked against committed state only (never the overlay) and
+        answered at once with token = applied_lsn, without an LSN; a group with
+        no accepted Batch is never written
      2. assign consecutive LSNs (one per Batch), encode the group as ONE frame stamped with
         commit_unix_ms = max(previous, now), one write() + File.Sync()
         a failed write or sync poisons the log: every Batch in the group gets UNAVAILABLE
@@ -518,9 +519,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
   B) MAINTENANCE TASK STEP
      Task.Step(budget) for GC, drop sweeps and (after M5) index backfill; each task resumes from its
      own cursor, processes ≤ N keys or ~200 µs, then yields to client groups
-  C) CHECKPOINT MARK
-     capture the current Snapshot (it carries applied_lsn), O(1); the checkpoint file is
-     written outside the sequencer
+  Checkpoints need no step here: taking the current Snapshot is one atomic read, and the
+  file is written by another goroutine (internal/node)
 
   Time index: every frame carries commit_unix_ms, so (lsn, time) pairs are rebuilt by replay
   and reach the replica with the primary's clock; an in-memory index over them maps
@@ -600,7 +600,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
              the I/O error. Anything else (a bad
              frame in an earlier segment, a valid frame after a bad one, an LSN gap) is
              corruption: refuse to
-             start with ErrCorrupt. From M3 (known issue 22): before the first append,
+             start with ErrCorrupt. Before the first append (known issue 22),
              recovery rewrites the last segment, header included, in place (same bytes, so
              the pages are dirty again) and Syncs it: after a failed fsync, Linux marks the
              pages clean, so a restarted process reads never-durable bytes from the page
@@ -609,7 +609,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
              "valid frame after": scan every later offset of the segment for a candidate (fmt
              matches unless len = 0, len ≤ max_frame_bytes and ≤ remaining bytes); only
              candidates get a CRC
-             check, which segment_id makes unforgeable; from M3, 64 MiB segments bound the
+             check, which segment_id makes unforgeable; 64 MiB segments bound the
              scan. A group is written only after the previous Sync, so a torn tail is always
              the last frame
              Limit: a bit flip in the LAST synced frame looks exactly like a torn tail and is
@@ -735,7 +735,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
 
   Faults: crash at any write · process restart (unsynced bytes stay readable) · torn frame ·
           unsynced pages persisted out of order ·
-          fsync error (log poisoned; the clean-but-readable page model from M3) · bit flip
+          fsync error (log poisoned; the unsaved pages look clean) · bit flip
           in WAL, segment header or checkpoint ·
           full disk · dropped, delayed or reordered link · replica down longer than WAL
           retention · client hangs mid-scan · CAS races inside one group

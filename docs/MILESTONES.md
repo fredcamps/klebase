@@ -10,8 +10,8 @@ with answers, are collected in [Q_and_A.md](Q_and_A.md).
 |---|---|---|---|
 | M0 | Design and repository skeleton | Week 0 | Done |
 | M1 | Write-ahead log and crash simulation | 2026-12-30 | Done (2026-12-27) |
-| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 (demo) | In progress |
-| M3 | Sequencer, transactions, GC, checkpoints | After demo | Not started |
+| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 (demo) | Done (2026-12-31) |
+| M3 | Sequencer, transactions, GC, checkpoints | After demo | In progress |
 | M4a | API, Go SDK and asynchronous replica | After demo | Not started |
 | M4b | Users, grants and sessions | After M4a | Not started |
 | M5 | Web IDE, metrics, README, demo | After demo | Not started |
@@ -341,13 +341,14 @@ Checkpoints let a restart skip most of the log.
 `ABORTED` and retries.
 
 Deliverables
-- [ ] Sequencer goroutine with three group kinds: client writes, maintenance task step, checkpoint mark
+- [x] Sequencer goroutine with group commit: one frame and one Sync per group of client
+      writes (a checkpoint needs no step here: it reads a snapshot)
 - [x] Batch rules: conditions checked against the state before the batch;
       duplicate keys → `INVALID_ARGUMENT`; all-or-nothing
 - [x] Validation against committed state ∪ writes earlier in the same group
 - [x] `applied_lsn` published only after a whole group is applied
-- [ ] Maintenance tasks (`Task.Step(budget)`): GC and drop sweeps, each with its own
-      cursor, ≤ N keys or ~200 µs
+- [ ] Maintenance tasks in the sequencer (`Task.Step(budget)`): GC and drop
+      sweeps, each with its own cursor, ≤ N keys or ~200 µs
 - [ ] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
 - [x] Copy-on-write delete; empty nodes removed, small nodes not merged (done in M2)
 - [ ] Time index rebuilt from each frame's `commit_unix_ms`, for retention
@@ -374,7 +375,7 @@ Deliverables
       `ErrCorrupt`); a crash or failed Sync during rotation is recovered; lifts the M1
       single-segment rule (the name-equals-header rule stays)
 - [ ] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor)
-- [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6–8, 15–17, 22, 27, 31, 41, 42, 44, 45, 51, 52, 54 and 56 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6, 7, 15–17, 27, 31, 41, 42, 44, 45, 52, 54 and 56 in ARCHITECTURE.md before coding
       (issue 15: OUT_OF_RANGE for L < gc_horizon covers only `unmodified_since`; tests:
       a live newest version with begin_lsn < gc_horizon passes `expected_version`; a key
       whose tombstone GC dropped fails `expected_version` (ABORTED) and passes
@@ -727,3 +728,6 @@ Review questions
 | 2026-12-23 | M0 | BFF and users-in-database redesign; review rounds continued to 2026-12-25 |
 | 2026-12-25 | M0 | Seven review rounds since the redesign, five in a row "ready to freeze"; design frozen until M1 passes |
 | 2026-12-26 | M0 | Review rounds added known issues 33–59 and M10 (stretch); M1 changes: crash model (process restart), frame layout, empty keys rejected, bad-frame definition, recovery Sync and outcomes, oracle; fuzzing moved to M2 |
+| 2026-12-27 | M1 | Done: the crash loop passes 10,000 seeds |
+| 2026-12-31 | M2 | Done: tree, versions, scans, fuzzing and bit flips; CI runs 10,000 seeds on every push |
+| 2027-01-01 | M3 | Group commit, batch conditions, the rewrite after a failed fsync (issue 22) and log rotation |

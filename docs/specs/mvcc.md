@@ -19,8 +19,10 @@ func (s *Snapshot) Get(ctx context.Context, db, store uint32, userKey []byte, x 
 	value []byte, ok bool, err error)
 func (s *Snapshot) Scan(ctx context.Context, db, store uint32, from, to []byte, x uint64) (
 	*Iterator, error)
+func (s *Snapshot) Newest(ctx context.Context, db, store uint32, userKey []byte) (
+	lsn uint64, live bool, err error)        // added in M3, see conditions.md
 func (s *Snapshot) LSN() uint64
-func (s *Snapshot) GCHorizon() uint64        // 0 until M3
+func (s *Snapshot) GCHorizon() uint64        // 0 until GC is built (M3)
 func (s *Snapshot) Release()
 ```
 
@@ -52,7 +54,7 @@ func (s *Snapshot) Release()
 ## Limits
 
 - A scan steps over every version of a key, one by one. GC (M3) keeps histories short.
-- ErrTooOld cannot happen before M3, because the horizon stays 0.
+- ErrTooOld cannot happen before GC is built, because the horizon stays 0.
 
 ## Decisions
 
