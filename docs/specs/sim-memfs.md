@@ -52,7 +52,10 @@ FS
 - Errors wrap the `io/fs` sentinels in `*fs.PathError`, so callers use `errors.Is`
   the same way for OSFS and MemFS; a handle that predates a crash fails with
   `ErrCrashed`, a closed one with `fs.ErrClosed`.
-- `SyncDir()`: makes earlier create and remove durable (one flat directory, D3).
+- `Rename(from, to)` (M3): gives a file a new name at once and replaces the file that had
+  it, as POSIX rename does. Open handles keep working. It is not durable until `SyncDir`,
+  and it does not Sync the file's bytes. A missing `from` is `fs.ErrNotExist`.
+- `SyncDir()`: makes earlier create, remove and rename durable (one flat directory, D3).
   OSFS opens its root directory and calls Sync on it. Syncing a file's data does
   not make its name durable.
 - `List()`: the names of the directory's regular files, sorted, as the directory is
@@ -113,6 +116,9 @@ Power loss
 - R6. Create and remove survive only after `SyncDir`; before that, either outcome.
 - R7. A remove then a create of the same name before `SyncDir` leaves the old file with
   its old bytes, the new file, or no entry; never a mix.
+- R21 (M3). A Rename that was not followed by `SyncDir` is a removed old name and a new
+  (or replaced) name, and each follows R6 or R7 by itself: after a power loss the file can
+  have the old name, the new one, both or none. Real file systems are usually kinder.
 
 Process restart
 - R8. Every written byte stays readable (W unchanged), but is still not durable: a
@@ -212,6 +218,9 @@ Faults (D2: a callback)
 18. Rewrite: as test 17, with a Rewrite before the second Sync: every byte survives every
     power loss (R20). On MemFS and OSFS, Rewrite keeps the content and size, and a later
     Write still appends at the end.
+19. Rename: over many seeds, all four outcomes of R21 are seen, and with `SyncDir` only the
+    new name, with the same bytes. Replacing a file, renaming it to its own name, an open
+    handle and the errors behave the same on MemFS and OSFS.
 
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 
@@ -227,3 +236,5 @@ Faults (D2: a callback)
   and the crashes of existing seeds stay the same.
 - D6 (decided 2027-01-01): `Rewrite`, not a general `WriteAt`: no caller can change old
   log bytes, and files stay in append mode.
+- D7 (decided 2027-01-01): names are decided one by one after a power loss (R21), which is
+  stricter than a real disk and needs no link between the two names.

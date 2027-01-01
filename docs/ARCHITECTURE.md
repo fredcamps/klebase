@@ -831,7 +831,7 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 | `internal/engine` | `engine.Snapshot` interface: ordered bytes, pure Apply | standard library only |
 | `internal/btree` | Copy-on-write B+tree over raw ordered bytes; no LSNs | `engine` |
 | `internal/mvcc` | Published snapshot, Apply(group), visibility, GC rule, index maintenance, checkpoint walk | `record`, `keys`, `engine` |
-| `internal/checkpoint` | Checkpoint files | `mvcc`, `internal/sim` |
+| `internal/checkpoint` | Checkpoint files | `engine`, `mvcc`, `internal/sim` |
 | `internal/catalog` | Stores and index definitions (db 0) | `keys`, `mvcc` |
 | `internal/auth` | Users, password hashes, grants, session tokens (db 0) | `keys`, `mvcc`, `internal/sim` (clock for expiry, randomness for salts) |
 | `internal/sequencer` | Groups, validation, maintenance tasks | `record`, `wal`, `mvcc`, `catalog`, `internal/sim` |
