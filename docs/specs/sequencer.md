@@ -17,7 +17,9 @@ func (s *Sequencer) Close() error
 
 ## Rules
 
-- S1. Open replays the log into db, which must be empty, then starts the goroutine.
+- S1. Open applies the groups in the log that db does not have yet, then starts the
+  goroutine. db is empty or comes from a checkpoint. If the log ends before db, or db ends
+  inside a group, Open returns `wal.ErrCorrupt` (node.md, N3 and N4).
 - S2. Submit refuses a bad batch alone, before it joins a group: no ops, an op that
   record rejects, a batch too big for one frame, or the same key twice (ErrInvalid).
 - S3. A group is every batch waiting when the previous group ends. No timer. A batch
@@ -53,7 +55,7 @@ func (s *Sequencer) Close() error
 
 - S-D1 (2027-01-01): no timer (closes known issue 8).
 - S-D2 (2027-01-01): cancel only before acceptance.
-- S-D3 (2027-01-01): Open does the recovery; internal/node comes with checkpoints.
+- S-D3 (2027-01-01): Open replays the log; internal/node chooses the checkpoint (node.md).
 
 ## Limits
 

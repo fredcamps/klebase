@@ -53,20 +53,35 @@ type result struct {
 	err error
 }
 
-// Open replays the log in fs into db, which must be empty, and starts the
-// sequencer (spec S1). The caller must Close it.
+// Open applies the groups in the log that db does not have yet, and starts the sequencer
+// (spec S1). db is empty or comes from a checkpoint. If the log ends before db, or db ends
+// inside a group, it returns wal.ErrCorrupt. The caller must Close the sequencer.
 func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequencer, error) {
 	s := &Sequencer{
 		db: db, now: now,
 		in: make(chan request), closing: make(chan struct{}), done: make(chan struct{}),
 	}
+	start := publishedLSN(db)
 	var err error
 	s.log, err = wal.Open(fs, rnd, func(g record.Group) error {
-		s.lastMs = g.CommitUnixMs
+		s.lastMs = g.CommitUnixMs // also of a skipped group (spec S5)
+		last := g.FirstLSN + uint64(len(g.Batches)) - 1
+		if last <= start {
+			return nil
+		}
+		if g.FirstLSN <= start {
+			return fmt.Errorf("checkpoint at lsn %d is inside the group %d-%d: %w",
+				start, g.FirstLSN, last, wal.ErrCorrupt)
+		}
 		return db.Apply(g)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sequencer: recover: %w", err)
+	}
+	if end := s.log.NextLSN() - 1; end < start {
+		err := fmt.Errorf("sequencer: recover: log ends at lsn %d, checkpoint is at %d: %w",
+			end, start, wal.ErrCorrupt)
+		return nil, errors.Join(err, s.log.Close())
 	}
 	s.close = sync.OnceValue(func() error {
 		close(s.closing)
@@ -89,10 +104,7 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Conditi
 	if err != nil {
 		return 0, err
 	}
-	snap := s.db.Snapshot()
-	published := snap.LSN()
-	snap.Release()
-	if err := validateConditions(conds, published); err != nil {
+	if err := validateConditions(conds, publishedLSN(s.db)); err != nil {
 		return 0, err
 	}
 	r := request{batch: b, conds: conds, size: size, reply: make(chan result, 1)}
@@ -105,6 +117,13 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Conditi
 	}
 	res := <-r.reply
 	return res.lsn, res.err
+}
+
+// publishedLSN returns the newest LSN that readers of db can see.
+func publishedLSN(db *mvcc.DB) uint64 {
+	snap := db.Snapshot()
+	defer snap.Release()
+	return snap.LSN()
 }
 
 // validate returns the size of b as a group of its own. It returns ErrInvalid if b
