@@ -342,9 +342,9 @@ Checkpoints let a restart skip most of the log.
 
 Deliverables
 - [ ] Sequencer goroutine with three group kinds: client writes, maintenance task step, checkpoint mark
-- [ ] Batch rules: conditions checked against the state before the batch;
+- [x] Batch rules: conditions checked against the state before the batch;
       duplicate keys → `INVALID_ARGUMENT`; all-or-nothing
-- [ ] Validation against committed state ∪ writes earlier in the same group
+- [x] Validation against committed state ∪ writes earlier in the same group
 - [x] `applied_lsn` published only after a whole group is applied
 - [ ] Maintenance tasks (`Task.Step(budget)`): GC and drop sweeps, each with its own
       cursor, ≤ N keys or ~200 µs

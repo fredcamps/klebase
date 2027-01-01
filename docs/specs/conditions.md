@@ -1,6 +1,6 @@
 # Spec: batch conditions in internal/sequencer, part 2: transactions (M3)
 
-Status: draft · Milestone: M3 · Source: docs/ARCHITECTURE.md "Batch rules", ADR 0003
+Status: implemented · Milestone: M3 · Source: docs/ARCHITECTURE.md "Batch rules", ADR 0003
 
 ## Goal
 
@@ -55,6 +55,8 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
    commit (the phantom). With UnmodifiedSince on the guard key, one gets ErrAborted.
 8. Clients that add 1 to one counter, and retry on ErrAborted, lose no update (`-race`).
 9. Random batches and conditions over `KLEBASE_SEEDS` seeds match a reference model.
+10. The sequencer's crash loop also uses random conditions: an aborted batch never comes
+    back, and after recovery conditions give the right answer on the recovered data.
 
 ## Decisions
 

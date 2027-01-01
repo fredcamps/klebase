@@ -35,12 +35,15 @@ func seedCount(t *testing.T) int {
 	return n
 }
 
-// Spec test 9: random groups, faults and crashes never lose an answered batch, and a
-// group whose outcome is unknown is there completely or not at all.
+// Sequencer spec test 9 and conditions spec test 10: random groups, conditions, faults
+// and crashes never lose an answered batch, and a group whose outcome is unknown is
+// there completely or not at all. An aborted batch never comes back, and conditions are
+// right about recovered data.
 func TestCrashLoop(t *testing.T) {
 	stats := map[string]int{
 		"shared group saved": 0, "unknown shared group kept": 0, "unknown shared group lost": 0,
 		"stopped": 0, "restart": 0, "power loss": 0,
+		"aborted": 0, "aborted in an unknown group": 0,
 	}
 	seeds := seedCount(t)
 	for seed := range uint64(seeds) {
@@ -84,26 +87,52 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		wantState(t, db, history, rng.Uint64N(last+1))
 
 		for running := true; running && rng.IntN(4) > 0; {
-			batches := make([]record.Batch, 1+rng.IntN(6))
-			for i := range batches {
-				batches[i] = randomBatch(rng)
+			m := model{}
+			for i, b := range history {
+				m.apply(b, uint64(i+1))
 			}
-			for i, a := range submitWave(t, mem, s, rng, batches) {
-				switch {
-				case a.err == nil && a.lsn == uint64(len(history)+1) && running:
-					history = append(history, batches[i])
-					if i == 2 { // the second group has at least two batches
-						stats["shared group saved"]++
-					}
-				case errors.Is(a.err, sequencer.ErrUnknown):
-					unknown = append(unknown, batches[i])
-					running = false
-				case errors.Is(a.err, sequencer.ErrStopped) && !running:
-					stats["stopped"]++
-				default:
-					t.Fatalf("seed %d round %d: batch %d = %d, %v after LSN %d",
-						seed, round, i, a.lsn, a.err, len(history))
+			published := uint64(len(history))
+			lsn := published
+			wave := make([]conditional, 1+rng.IntN(6))
+			valid := make([]bool, len(wave)) // all its conditions are true
+			for i := range wave {
+				wave[i], valid[i] = m.randomConditional(rng, published)
+				if i == 0 { // always saved, so the others wait during its Sync
+					wave[i].conds, valid[i] = nil, true
 				}
+				if valid[i] {
+					lsn++
+					m.apply(wave[i].batch, lsn)
+				}
+			}
+			saved, aborted := 0, 0
+			answers := submitWave(t, mem, s, rng, wave)
+			firstFailed := errors.Is(answers[0].err, sequencer.ErrUnknown)
+			for i, a := range answers {
+				switch {
+				case i > 0 && firstFailed && errors.Is(a.err, sequencer.ErrStopped):
+					stats["stopped"]++
+				case i > 0 && firstFailed:
+					t.Fatalf("seed %d round %d: batch %d = %v, want ErrStopped", seed, round, i, a.err)
+				case !valid[i] && errors.Is(a.err, sequencer.ErrAborted):
+					aborted++
+				case valid[i] && a.err == nil && a.lsn == uint64(len(history)+1) && running:
+					history = append(history, wave[i].batch)
+					saved++
+				case valid[i] && errors.Is(a.err, sequencer.ErrUnknown):
+					unknown = append(unknown, wave[i].batch)
+					running = false
+				default:
+					t.Fatalf("seed %d round %d: batch %d = %d, %v after LSN %d; conditions true: %v",
+						seed, round, i, a.lsn, a.err, len(history), valid[i])
+				}
+			}
+			stats["aborted"] += aborted
+			if saved > 2 { // the first batch, then a group of at least two
+				stats["shared group saved"]++
+			}
+			if aborted > 0 && len(unknown) > 0 {
+				stats["aborted in an unknown group"]++
 			}
 		}
 
@@ -121,7 +150,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 // after another, so the groups depend only on the seed: the first batch alone, then
 // the rest. Half of the time a Write or a Sync of one of the two groups fails.
 func submitWave(t *testing.T, mem *sim.MemFS, s *sequencer.Sequencer, rng *rand.Rand,
-	batches []record.Batch,
+	wave []conditional,
 ) []answer {
 	t.Helper()
 	failOp, failAt := sim.Op(0), 0
@@ -140,9 +169,9 @@ func submitWave(t *testing.T, mem *sim.MemFS, s *sequencer.Sequencer, rng *rand.
 		}
 		return 0, nil
 	})
-	answers := make([]answer, len(batches))
-	for i, b := range batches {
-		go func() { answers[i].lsn, answers[i].err = s.Submit(t.Context(), b) }()
+	answers := make([]answer, len(wave))
+	for i, c := range wave {
+		go func() { answers[i].lsn, answers[i].err = s.Submit(t.Context(), c.batch, c.conds...) }()
 		synctest.Wait()
 	}
 	close(release)
