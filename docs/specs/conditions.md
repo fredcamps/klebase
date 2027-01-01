@@ -40,6 +40,9 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
 - C5. Conditions are not in the log: recovery replays accepted batches unchecked.
 - C6. If a lookup fails, the group is not written, its batches get ErrStopped, and the
   sequencer stops.
+- C7. UnmodifiedSince(L) with L below the GC horizon gets `mvcc.ErrTooOld`, checked when
+  the batch commits: a newer delete may be gone (gc.md, GC13). Only that batch is refused.
+  For a new key, use MustNotExist: UnmodifiedSince(0) fails once the horizon has moved.
 
 ## Acceptance criteria (written first)
 
@@ -69,4 +72,5 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
 ## Limits
 
 - Write skew and phantoms are possible on keys and ranges that carry no condition.
-- UnmodifiedSince below the GC horizon must fail; that check comes with GC (issue 15).
+- A client that waits longer than the history is kept must read again, also if nobody
+  changed its keys (C7).

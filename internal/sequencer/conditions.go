@@ -73,8 +73,9 @@ func validateConditions(conds []Condition, published uint64) error {
 }
 
 // check answers ErrAborted to every batch of group with a false condition and returns
-// the others (spec C1, C3). Each batch sees the ones accepted before it. After an
-// error, rest holds every batch without an answer.
+// the others (spec C1, C3). Each batch sees the ones accepted before it. UnmodifiedSince
+// below the GC horizon gets mvcc.ErrTooOld: a newer delete may be gone (GC spec, GC13).
+// After an error, rest holds every batch without an answer.
 func (s *Sequencer) check(group []request) (rest []request, err error) {
 	if !slices.ContainsFunc(group, func(r request) bool { return len(r.conds) > 0 }) {
 		return group, nil
@@ -84,6 +85,14 @@ func (s *Sequencer) check(group []request) (rest []request, err error) {
 	overlay := make(map[storeKey]version) // the writes accepted so far in this group
 	lsn := snap.LSN()
 	for i, r := range group {
+		old := slices.IndexFunc(r.conds, func(c Condition) bool {
+			return c.Check == UnmodifiedSince && c.LSN < snap.GCHorizon()
+		})
+		if old >= 0 {
+			r.reply <- result{err: fmt.Errorf("sequencer: condition %d: %w: LSN %d, horizon %d",
+				old, mvcc.ErrTooOld, r.conds[old].LSN, snap.GCHorizon())}
+			continue
+		}
 		failed, err := firstFalse(r.conds, snap, overlay)
 		if err != nil {
 			return append(rest, group[i:]...), err

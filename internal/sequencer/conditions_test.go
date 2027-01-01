@@ -304,3 +304,69 @@ func TestFailedLookupStopsTheSequencer(t *testing.T) {
 		t.Errorf("close: %v", err)
 	}
 }
+
+// GC spec test 7 (GC13): after GC removed a delete, UnmodifiedSince from before it must not
+// pass. Only that batch is refused, and the other two checks still give the right answer.
+func TestConditionsBelowTheHorizon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := sim.NewMemFS(1)
+		s, db := open(t, mem)
+		mustSubmit(t, s, put("k", "1"))    // LSN 1
+		mustSubmit(t, s, del("k"))         // LSN 2
+		mustSubmit(t, s, put("live", "3")) // LSN 3
+		after(t, db, 11*time.Minute, 4, 3)
+		wantEntries(t, db, 1) // nothing of k is left
+
+		for _, tc := range []struct {
+			cond sequencer.Condition
+			want error
+		}{
+			{when(sequencer.UnmodifiedSince, "k", 1), mvcc.ErrTooOld},
+			{when(sequencer.UnmodifiedSince, "k", 2), mvcc.ErrTooOld},
+			{when(sequencer.UnmodifiedSince, "k", 3), nil},
+			{when(sequencer.ExpectedVersion, "k", 1), sequencer.ErrAborted},
+			{when(sequencer.ExpectedVersion, "live", 3), nil},
+			{when(sequencer.MustNotExist, "k", 0), nil},
+		} {
+			_, err := s.Submit(t.Context(), put("other", "v"), tc.cond)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("%+v: submit = %v, want %v", tc.cond, err, tc.want)
+			}
+		}
+	})
+}
+
+// GC spec GC13: the horizon that counts is the one at the commit, not at the Submit.
+func TestHorizonMovesWhileABatchWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := sim.NewMemFS(1)
+		s, db := open(t, mem)
+		mustSubmit(t, s, put("k", "1"))
+		mustSubmit(t, s, del("k"))
+		time.Sleep(11 * time.Second) // the tick at 10 s saw LSN 2
+		slow := true
+		mem.SetFaults(func(op sim.Op, _ int) (int, error) {
+			if op == sim.OpSync && slow {
+				slow = false
+				time.Sleep(11 * time.Minute)
+			}
+			return 0, nil
+		})
+		var clients sync.WaitGroup
+		submit := func(b record.Batch, want error, conds ...sequencer.Condition) {
+			clients.Go(func() {
+				if _, err := s.Submit(t.Context(), b, conds...); !errors.Is(err, want) {
+					t.Errorf("submit = %v, want %v", err, want)
+				}
+			})
+			synctest.Wait()
+		}
+		submit(put("first", "v"), nil) // LSN 3, in its Sync
+		submit(put("k", "lost update"), mvcc.ErrTooOld, when(sequencer.UnmodifiedSince, "k", 1))
+		submit(put("same group", "v"), nil)
+		clients.Wait()
+		after(t, db, 0, 5, 2) // SetHorizon is LSN 4
+		wantGet(t, db, "k", 5, "")
+		wantGet(t, db, "same group", 5, "v")
+	})
+}
