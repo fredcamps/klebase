@@ -3,6 +3,7 @@ package mvcc
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -103,18 +104,35 @@ func (s *Snapshot) Get(ctx context.Context, db, store uint32, userKey []byte, x 
 	if err := s.checkLSN(x); err != nil {
 		return nil, false, err
 	}
+	_, value, ok, err = s.version(ctx, db, store, userKey, x)
+	return value, ok, err
+}
+
+// Newest returns the LSN of the newest version of userKey, and live = false if that
+// version is a delete. The LSN is 0 if the key has no version.
+func (s *Snapshot) Newest(ctx context.Context, db, store uint32, userKey []byte) (lsn uint64, live bool, err error) {
+	lsn, _, live, err = s.version(ctx, db, store, userKey, s.lsn)
+	return lsn, live, err
+}
+
+// version returns the newest version of userKey at or below x: its LSN, and its value
+// if it is live. Without one, all results are zero.
+func (s *Snapshot) version(ctx context.Context, db, store uint32, userKey []byte, x uint64) (lsn uint64, value []byte, live bool, err error) {
 	seek := keys.VersionSeek(db, store, userKey, x)
 	it := s.tree.Seek(ctx, seek)
 	if !it.Next() {
-		return nil, false, it.Err()
+		return 0, nil, false, it.Err()
 	}
-	if !bytes.HasPrefix(it.Key(), seek[:len(seek)-lsnLen]) {
-		return nil, false, nil // no version is old enough: this is another key
+	prefix := len(seek) - lsnLen
+	if !bytes.HasPrefix(it.Key(), seek[:prefix]) {
+		return 0, nil, false, nil // no version is old enough: this is another key
 	}
 	if len(it.Key()) != len(seek) {
-		return nil, false, fmt.Errorf("%w: key % x", ErrCorrupt, it.Key())
+		return 0, nil, false, fmt.Errorf("%w: key % x", ErrCorrupt, it.Key())
 	}
-	return decodeValue(it.Value())
+	lsn = ^binary.BigEndian.Uint64(it.Key()[prefix:])
+	value, live, err = decodeValue(it.Value())
+	return lsn, value, live, err
 }
 
 // checkLSN reports whether the snapshot can answer a read at x.

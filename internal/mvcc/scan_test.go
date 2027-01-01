@@ -38,13 +38,14 @@ func seedCount(t *testing.T) int {
 type history []map[string]string
 
 // TestReadsMatchModel checks criterion 3: after random groups, Get and Scan at
-// every LSN give the same answers as the model.
+// every LSN, and Newest, give the same answers as the model.
 func TestReadsMatchModel(t *testing.T) {
 	for seed := range uint64(seedCount(t)) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			r := rand.New(simrand.NewChaCha8(seed))
 			d := mvcc.New(btree.Empty())
-			model := history{{}} // LSN 0: no keys
+			model := history{{}}           // LSN 0: no keys
+			written := map[string]uint64{} // the LSN of the newest write of each key
 
 			for len(model) < 100 {
 				g := record.Group{FirstLSN: uint64(len(model))}
@@ -52,7 +53,11 @@ func TestReadsMatchModel(t *testing.T) {
 					state := maps.Clone(model[len(model)-1])
 					var ops []record.Op
 					for range 1 + r.IntN(3) {
-						ops = append(ops, randomOp(r, state))
+						op := randomOp(r, state)
+						if op.StoreID == users {
+							written[string(op.Key)] = uint64(len(model))
+						}
+						ops = append(ops, op)
 					}
 					g.Batches = append(g.Batches, record.Batch{Ops: ops})
 					model = append(model, state)
@@ -63,6 +68,14 @@ func TestReadsMatchModel(t *testing.T) {
 			}
 
 			s := d.Snapshot()
+			for range 50 {
+				key := randomKey(r)
+				lsn, live, err := s.Newest(t.Context(), userDB, users, []byte(key))
+				_, wantLive := model[len(model)-1][key]
+				if err != nil || lsn != written[key] || live != wantLive {
+					t.Fatalf("Newest(%q) = %d, %v, %v; want %d, %v", key, lsn, live, err, written[key], wantLive)
+				}
+			}
 			for lsn, state := range model {
 				x := uint64(lsn)
 				for range 5 {
