@@ -873,6 +873,7 @@ at the root skips nested modules. The web app (`web/`) is generated from `bff.v1
 | Sharding | One LSN sequence and one sequencer is the core design |
 | Bounded-staleness reads | `AT_LEAST` covers read-your-writes; staleness bounds need lag tracking by time |
 | Locking transactions | Would stall the single sequencer behind the slowest client |
+| Key-value cache (values with expiry) | Redis does this well; it has no durability or transactions to show, and would share memory with the tree |
 | Buffer manager (Stage 1) | The tree lives in memory, so there are no pages to cache; the Stage 2 page store (M6) adds one |
 | Query language and optimizer | A key-value API sends requests that are already plans (a point or a range on one store); SQL on top would be a separate layer |
 | Server-side transaction sessions | Server state breaks replica reads and promote |
