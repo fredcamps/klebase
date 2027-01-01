@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/record"
 )
 
-// markEvery is the time between two looks at the horizon (GC spec, GC4).
-const markEvery = 10 * time.Second
+const (
+	markEvery = 10 * time.Second // the time between two looks at the horizon (GC spec, GC4)
+	stepLimit = 256              // entries in one step of a pass (GC9); about 0.14 ms
+)
 
 // mark says that lsn was the last client batch at the time at.
 type mark struct {
@@ -17,10 +20,14 @@ type mark struct {
 }
 
 // moveHorizon adds a mark for now. If the newest mark that is old enough is above the
-// horizon, it saves and publishes that LSN as the new horizon (GC4, GC6, GC7).
+// horizon, it saves and publishes that LSN as the new horizon (GC4, GC6, GC7), and starts a
+// pass. During a pass the horizon stays (GC10).
 func (s *Sequencer) moveHorizon() error {
 	now := time.Now()
 	s.marks = append(s.marks, mark{s.lastClient, now})
+	if s.collecting {
+		return nil
+	}
 	var horizon uint64
 	for now.Sub(s.marks[0].at) >= s.keep { // the mark of now always stays
 		horizon = s.marks[0].lsn
@@ -34,6 +41,20 @@ func (s *Sequencer) moveHorizon() error {
 	op := record.Op{Type: record.OpSetHorizon, Horizon: horizon}
 	if _, err := s.commit([]request{{batch: record.Batch{Ops: []record.Op{op}}}}); err != nil {
 		return fmt.Errorf("sequencer: move the horizon to %d: %w", horizon, err)
+	}
+	s.collecting = true
+	return nil
+}
+
+// collect runs one step of the pass (GC9).
+func (s *Sequencer) collect() error {
+	next, done, err := s.db.Collect(s.cursor, stepLimit)
+	if err != nil {
+		return fmt.Errorf("sequencer: %w", err)
+	}
+	s.cursor, s.collecting = next, !done
+	if done {
+		s.cursor = mvcc.Cursor{}
 	}
 	return nil
 }

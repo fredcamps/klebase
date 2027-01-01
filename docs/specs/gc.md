@@ -68,9 +68,10 @@ Moving the horizon
   batch. A client batch with this op is `ErrInvalid`.
 
 Steps
-- GC9. A pass over the whole tree starts after the horizon moved, and on the first tick
-  after Open if the horizon is not 0. One step looks at 256 entries at most. Waiting
-  clients go first: between two steps, the sequencer commits every waiting batch.
+- GC9. A pass over the whole tree starts after the horizon moved, and right after Open if
+  the horizon is not 0. One step looks at 256 entries at most. Between two steps, the
+  sequencer commits one group with the waiting batches, if there are any. So a group waits
+  for one step at most, and busy clients cannot stop a pass.
 - GC10. A step can stop inside a key. The cursor remembers that the kept version was seen
   and if a delete still has to go. The horizon does not move during a pass.
 - GC11. GC is not logged. After a crash, old versions can be there again, but the horizon

@@ -43,6 +43,9 @@ type Sequencer struct {
 
 	lastClient uint64 // the LSN of the newest client batch, or the recovered LSN
 	marks      []mark // oldest first, never empty
+
+	collecting bool        // a GC pass is running
+	cursor     mvcc.Cursor // where its next step starts
 }
 
 // request is one batch and where its answer goes.
@@ -98,6 +101,8 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, keep 
 	})
 	s.lastClient = s.log.NextLSN() - 1
 	s.marks = []mark{{s.lastClient, time.Now()}}
+	// The log can bring removed versions back (GC spec, GC11).
+	s.collecting = db.Snapshot().GCHorizon() > 0
 	go s.run()
 	return s, nil
 }
@@ -162,7 +167,7 @@ func validate(b record.Batch) (size int, err error) {
 }
 
 // Close finishes the accepted batches, stops the sequencer and closes the log.
-// It also returns the error if the sequencer stopped while it moved the horizon.
+// It also returns the error if the sequencer stopped because of GC.
 // Calling it again returns the same result.
 func (s *Sequencer) Close() error { return s.close() }
 
@@ -174,15 +179,30 @@ func (s *Sequencer) run() {
 	defer tick.Stop()
 	var held []request // accepted, but did not fit in the last group
 	for {
-		select { // first, so that busy clients cannot delay it
+		// GC first, so that busy clients cannot delay it: at most one step for each group.
+		select {
 		case <-tick.C:
-			if s.failure = s.moveHorizon(); s.failure != nil {
-				answer(held, 0, ErrStopped)
-				return
-			}
+			s.failure = s.moveHorizon()
 		default:
 		}
+		if s.failure == nil && s.collecting {
+			s.failure = s.collect()
+		}
+		if s.failure != nil {
+			answer(held, 0, ErrStopped)
+			return
+		}
 		group := held
+		if len(group) == 0 && s.collecting {
+			select {
+			case r := <-s.in:
+				group = []request{r}
+			case <-s.closing:
+				return
+			default:
+				continue // nobody waits: the next step
+			}
+		}
 		if len(group) == 0 {
 			select {
 			case r := <-s.in:

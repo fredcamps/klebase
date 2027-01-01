@@ -32,7 +32,7 @@ func (s *Sequencer) Close() error
 - S7. ctx cancels a Submit only before its batch is accepted. After that, Submit waits
   for the real answer.
 - S8. Close finishes the accepted batches, then closes the log. Later Submits get
-  ErrStopped. If the sequencer stopped while it moved the GC horizon, Close returns the
+  ErrStopped. If the sequencer stopped because of GC (gc.md), Close returns the
   cause, because no client was waiting for it.
 - S9. Submit may run from many goroutines. Once it returns, the caller may reuse the
   batch's bytes.
