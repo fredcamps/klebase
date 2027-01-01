@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -23,7 +24,8 @@ var (
 )
 
 // Sequencer is the only writer of a database. One goroutine gives each batch its
-// LSN, saves it in the log and then makes it visible. It is safe for concurrent use.
+// LSN, saves it in the log and then makes it visible. Batches that wait during one
+// Sync share the next one. It is safe for concurrent use.
 type Sequencer struct {
 	log     *wal.Log
 	db      *mvcc.DB
@@ -37,6 +39,7 @@ type Sequencer struct {
 // request is one batch and where its answer goes.
 type request struct {
 	batch record.Batch
+	size  int         // its encoded size, a little over its share of a frame
 	reply chan result // has room for the answer, so run never waits for a client
 }
 
@@ -72,10 +75,11 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (uint64, error) 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if err := validate(b); err != nil {
+	size, err := validate(b)
+	if err != nil {
 		return 0, err
 	}
-	r := request{batch: b, reply: make(chan result, 1)}
+	r := request{batch: b, size: size, reply: make(chan result, 1)}
 	select {
 	case s.in <- r:
 	case <-ctx.Done():
@@ -87,13 +91,15 @@ func (s *Sequencer) Submit(ctx context.Context, b record.Batch) (uint64, error) 
 	return res.lsn, res.err
 }
 
-// validate returns ErrInvalid if b could not be a group of its own, or sets a key
-// twice: both ops would get the same LSN, so one would silently replace the other.
-func validate(b record.Batch) error {
+// validate returns the size of b as a group of its own. It returns ErrInvalid if b
+// cannot be one, or sets a key twice: both ops would get the same LSN, so one would
+// silently replace the other.
+func validate(b record.Batch) (size int, err error) {
 	// shortcut: encodes b once more just to check it, until a benchmark shows it matters.
 	g := record.Group{FirstLSN: 1, Batches: []record.Batch{b}}
-	if _, err := record.AppendGroup(nil, g); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	body, err := record.AppendGroup(nil, g)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	type key struct {
 		db, store uint32
@@ -103,12 +109,12 @@ func validate(b record.Batch) error {
 	for i, op := range b.Ops {
 		k := key{op.DBID, op.StoreID, string(op.Key)}
 		if seen[k] {
-			return fmt.Errorf("%w: op %d sets key %q of store %d again",
+			return 0, fmt.Errorf("%w: op %d sets key %q of store %d again",
 				ErrInvalid, i, op.Key, op.StoreID)
 		}
 		seen[k] = true
 	}
-	return nil
+	return len(body), nil
 }
 
 // Close finishes the accepted batches, stops the sequencer and closes the log.
@@ -119,26 +125,52 @@ func (s *Sequencer) Close() error { return s.close() }
 // then unknown until a restart (spec S6).
 func (s *Sequencer) run() {
 	defer close(s.done)
+	var held []request // accepted, but did not fit in the last group
 	for {
-		select {
-		case r := <-s.in:
-			lsn, err := s.commit(r.batch)
-			r.reply <- result{lsn, err}
-			if err != nil {
+		group := held
+		if len(group) == 0 {
+			select {
+			case r := <-s.in:
+				group = []request{r}
+			case <-s.closing:
 				return
 			}
-		case <-s.closing:
+		}
+		group, held = s.gather(group)
+		first, err := s.commit(group)
+		if err != nil {
+			answer(group, 0, err)
+			answer(held, 0, ErrStopped)
 			return
 		}
+		answer(group, first, nil)
 	}
 }
 
-// commit saves b, then makes it visible (spec S4).
-func (s *Sequencer) commit(b record.Batch) (uint64, error) {
-	g := record.Group{
-		FirstLSN:     s.log.NextLSN(),
-		CommitUnixMs: s.now().UnixMilli(),
-		Batches:      []record.Batch{b},
+// gather adds every waiting batch to group, without waiting for more (spec S3). A
+// batch that would pass the frame size is held for the next group.
+func (s *Sequencer) gather(group []request) (full, held []request) {
+	size := group[0].size
+	for len(group) < math.MaxUint16 {
+		select {
+		case r := <-s.in:
+			if size += r.size; size > record.MaxBodyLen {
+				return group, []request{r}
+			}
+			group = append(group, r)
+		default:
+			return group, nil
+		}
+	}
+	return group, nil
+}
+
+// commit saves the group with one Sync, then makes it visible (spec S4). It returns
+// the LSN of the first batch; the others follow in order.
+func (s *Sequencer) commit(group []request) (first uint64, err error) {
+	g := record.Group{FirstLSN: s.log.NextLSN(), CommitUnixMs: s.now().UnixMilli()}
+	for _, r := range group {
+		g.Batches = append(g.Batches, r.batch)
 	}
 	if err := s.log.Append(g); err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrUnknown, err)
@@ -147,4 +179,15 @@ func (s *Sequencer) commit(b record.Batch) (uint64, error) {
 		return 0, fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
 	return g.FirstLSN, nil
+}
+
+// answer replies to every batch of group: err, or LSNs from first on.
+func answer(group []request, first uint64, err error) {
+	for i, r := range group {
+		if err != nil {
+			r.reply <- result{err: err}
+			continue
+		}
+		r.reply <- result{lsn: first + uint64(i)}
+	}
 }
