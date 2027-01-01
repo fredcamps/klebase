@@ -37,7 +37,7 @@ const OpSetHorizon OpType = 3 // Op gets a field Horizon uint64, 0 for the other
 // in internal/mvcc
 // Collect looks at up to limit entries from cur on, removes the versions that no allowed
 // read can see, and publishes the result. It returns where to continue, and done at the end.
-func (d *DB) Collect(ctx context.Context, cur Cursor, limit int) (next Cursor, done bool, err error)
+func (d *DB) Collect(cur Cursor, limit int) (next Cursor, done bool, err error)
 ```
 
 `internal/sequencer` and `internal/node` get no new functions.
