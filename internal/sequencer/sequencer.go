@@ -30,6 +30,7 @@ type Sequencer struct {
 	log     *wal.Log
 	db      *mvcc.DB
 	now     func() time.Time
+	lastMs  int64         // the newest commit time in the log (spec S5)
 	in      chan request  // unbuffered: a batch is accepted when run receives it
 	closing chan struct{} // closed by Close
 	done    chan struct{} // closed when run has returned
@@ -51,13 +52,17 @@ type result struct {
 // Open replays the log in fs into db, which must be empty, and starts the
 // sequencer (spec S1). The caller must Close it.
 func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequencer, error) {
-	log, err := wal.Open(fs, rnd, db.Apply)
+	s := &Sequencer{
+		db: db, now: now,
+		in: make(chan request), closing: make(chan struct{}), done: make(chan struct{}),
+	}
+	var err error
+	s.log, err = wal.Open(fs, rnd, func(g record.Group) error {
+		s.lastMs = g.CommitUnixMs
+		return db.Apply(g)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("sequencer: recover: %w", err)
-	}
-	s := &Sequencer{
-		log: log, db: db, now: now,
-		in: make(chan request), closing: make(chan struct{}), done: make(chan struct{}),
 	}
 	s.close = sync.OnceValue(func() error {
 		close(s.closing)
@@ -168,7 +173,8 @@ func (s *Sequencer) gather(group []request) (full, held []request) {
 // commit saves the group with one Sync, then makes it visible (spec S4). It returns
 // the LSN of the first batch; the others follow in order.
 func (s *Sequencer) commit(group []request) (first uint64, err error) {
-	g := record.Group{FirstLSN: s.log.NextLSN(), CommitUnixMs: s.now().UnixMilli()}
+	s.lastMs = max(s.lastMs, s.now().UnixMilli())
+	g := record.Group{FirstLSN: s.log.NextLSN(), CommitUnixMs: s.lastMs}
 	for _, r := range group {
 		g.Batches = append(g.Batches, r.batch)
 	}
