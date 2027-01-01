@@ -119,6 +119,23 @@ func List(fsys sim.FS) ([]uint64, error) {
 	return lsns, nil
 }
 
+// RemoveBefore removes the checkpoints below lsn, oldest first. The caller must SyncDir.
+func RemoveBefore(fsys sim.FS, lsn uint64) error {
+	lsns, err := List(fsys)
+	if err != nil {
+		return err
+	}
+	for _, old := range slices.Backward(lsns) {
+		if old >= lsn {
+			break
+		}
+		if err := fsys.Remove(fileName(old)); err != nil {
+			return fmt.Errorf("checkpoint: remove old checkpoint: %w", err)
+		}
+	}
+	return nil
+}
+
 // Read loads the checkpoint at lsn into empty. A damaged file is ErrCorrupt.
 func Read(fsys sim.FS, lsn uint64, empty engine.Snapshot) (*mvcc.DB, error) {
 	name := fileName(lsn)

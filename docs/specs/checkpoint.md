@@ -46,6 +46,9 @@ func List(fs sim.FS) ([]uint64, error)
 // Read loads the checkpoint at lsn into empty and returns it as a database.
 func Read(fs sim.FS, lsn uint64, empty engine.Snapshot) (*mvcc.DB, error)
 
+// RemoveBefore removes the checkpoints below lsn (retention.md, T2).
+func RemoveBefore(fs sim.FS, lsn uint64) error
+
 // in internal/mvcc
 func (s *Snapshot) Entries(ctx context.Context) engine.Iterator // every raw entry
 func Restore(empty engine.Snapshot, lsn, gcHorizon uint64, entries engine.Iterator) (*DB, error)

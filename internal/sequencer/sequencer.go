@@ -55,15 +55,16 @@ type result struct {
 
 // Open applies the groups in the log that db does not have yet, and starts the sequencer
 // (spec S1). db is empty or comes from a checkpoint. If the log ends before db, or db ends
-// inside a group, it returns wal.ErrCorrupt. The caller must Close the sequencer.
-func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequencer, error) {
+// inside a group, it returns wal.ErrCorrupt. New log segments hold at most segmentLen
+// bytes. The caller must Close the sequencer.
+func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, db *mvcc.DB) (*Sequencer, error) {
 	s := &Sequencer{
 		db: db, now: now,
 		in: make(chan request), closing: make(chan struct{}), done: make(chan struct{}),
 	}
 	start := publishedLSN(db)
 	var err error
-	s.log, err = wal.Open(fs, rnd, wal.MaxSegmentLen, start, func(g record.Group) error {
+	s.log, err = wal.Open(fs, rnd, segmentLen, start, func(g record.Group) error {
 		s.lastMs = g.CommitUnixMs // also of a skipped group (spec S5)
 		last := g.FirstLSN + uint64(len(g.Batches)) - 1
 		if last <= start {

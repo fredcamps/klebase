@@ -11,13 +11,14 @@ import (
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
 	"github.com/fredcamps/klebase/internal/sim"
+	"github.com/fredcamps/klebase/internal/wal"
 )
 
 // open opens a sequencer on fs with an empty database, and closes it at the end.
 func open(t *testing.T, fs sim.FS) (*sequencer.Sequencer, *mvcc.DB) {
 	t.Helper()
 	db := mvcc.New(btree.Empty())
-	s, err := sequencer.Open(fs, sim.NewSeededRand(1), time.Now, db)
+	s, err := sequencer.Open(fs, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, db)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

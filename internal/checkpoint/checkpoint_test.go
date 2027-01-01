@@ -366,3 +366,26 @@ func TestList(t *testing.T) {
 		t.Errorf("list = %v, %v; want [300 10 9]", got, err)
 	}
 }
+
+// Retention spec test 1 (T2): RemoveBefore removes exactly the checkpoints below the LSN,
+// and returns the error of a failed Remove.
+func TestRemoveBefore(t *testing.T) {
+	all := []uint64{300, 10, 9}
+	for lsn, keep := range map[uint64]int{0: 3, 9: 3, 10: 2, 11: 1, 300: 1, 301: 0} {
+		fsys := sim.NewMemFS(1)
+		for _, old := range all {
+			writeFile(t, fsys, old, nil)
+		}
+		if err := RemoveBefore(fsys, lsn); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := List(fsys); err != nil || !slices.Equal(got, all[:keep]) {
+			t.Errorf("before LSN %d: %v, %v; want %v", lsn, got, err, all[:keep])
+		}
+	}
+	fsys := sim.NewMemFS(1)
+	writeFile(t, fsys, 9, nil)
+	if err := RemoveBefore(&stepFS{FS: fsys, failAt: 1}, 10); !errors.Is(err, sim.ErrInjected) {
+		t.Errorf("err = %v, want ErrInjected", err)
+	}
+}

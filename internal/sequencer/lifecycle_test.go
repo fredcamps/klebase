@@ -102,7 +102,7 @@ func TestCommitTimeNeverGoesBack(t *testing.T) {
 	mem := sim.NewMemFS(1)
 	for _, clock := range [][]int64{{100, 50}, {10, 200}} {
 		now := func() time.Time { return time.UnixMilli(clock[0]) }
-		s, err := sequencer.Open(mem, sim.NewSeededRand(1), now, mvcc.New(btree.Empty()))
+		s, err := sequencer.Open(mem, sim.NewSeededRand(1), now, wal.MaxSegmentLen, mvcc.New(btree.Empty()))
 		if err != nil {
 			t.Fatalf("open: %v", err)
 		}

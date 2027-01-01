@@ -16,6 +16,7 @@ import (
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
 	"github.com/fredcamps/klebase/internal/sim"
+	"github.com/fredcamps/klebase/internal/wal"
 )
 
 // when returns a condition on key in the store that put writes to.
@@ -286,7 +287,7 @@ func TestFailedLookupStopsTheSequencer(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := mvcc.New(tree)
-	s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), time.Now, db)
+	s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, db)
 	if err != nil {
 		t.Fatal(err)
 	}

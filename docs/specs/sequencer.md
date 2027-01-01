@@ -10,7 +10,7 @@ Writes that wait during one fsync share the next one.
 ## API (Go names are proposals)
 
 ```go
-func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequencer, error)
+func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, db *mvcc.DB) (*Sequencer, error)
 func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (lsn uint64, err error)
 func (s *Sequencer) Close() error
 ```

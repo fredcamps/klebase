@@ -31,6 +31,11 @@ type Node struct {
 // skipped and reported to log, and so are checkpoints that cannot be written later. If the log file ends before a checkpoint, saved data is
 // missing, and Open returns wal.ErrCorrupt. The caller must Close the node.
 func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*Node, error) {
+	return open(fsys, rnd, empty, log, wal.MaxSegmentLen)
+}
+
+// open is Open with a segment size.
+func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, segmentLen int64) (*Node, error) {
 	lsns, err := checkpoint.List(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
@@ -40,7 +45,7 @@ func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*
 		return nil, fmt.Errorf("node: open: %w", err)
 	}
 	loaded := db.Snapshot().LSN()
-	seq, err := sequencer.Open(fsys, rnd, time.Now, db)
+	seq, err := sequencer.Open(fsys, rnd, time.Now, segmentLen, db)
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
 	}
@@ -82,8 +87,10 @@ func load(fsys sim.FS, lsns []uint64, empty engine.Snapshot, log *slog.Logger) (
 
 // writeCheckpoints writes a checkpoint on every tick, until ctx is cancelled. It skips a
 // tick if nothing was committed since the checkpoint at last. A failed one is tried again
-// on the next tick: the log still has everything (spec N6).
+// on the next tick: the log still has everything (spec N6). After a good one, it removes
+// the files that the one before does not need (retention spec, T1-T5).
 func (n *Node) writeCheckpoints(ctx context.Context, fsys sim.FS, last uint64, log *slog.Logger) {
+	saved := uint64(0) // the last checkpoint this process wrote; 0 is none
 	tick := time.NewTicker(checkpointEvery)
 	defer tick.Stop()
 	for {
@@ -96,13 +103,31 @@ func (n *Node) writeCheckpoints(ctx context.Context, fsys sim.FS, last uint64, l
 		if lsn := s.LSN(); lsn != last {
 			err := checkpoint.Write(ctx, fsys, s)
 			if err == nil {
-				last = lsn
+				if err := cleanUp(fsys, saved); err != nil {
+					log.Error("clean-up failed", "floor", saved, "err", err)
+				}
+				last, saved = lsn, lsn
 			} else if ctx.Err() == nil {
 				log.Error("checkpoint failed", "lsn", lsn, "err", err)
 			}
 		}
 		s.Release()
 	}
+}
+
+// cleanUp removes the checkpoints below floor, and the log segments that a checkpoint at
+// floor does not need. Nothing is below floor 0.
+func cleanUp(fsys sim.FS, floor uint64) error {
+	if floor == 0 {
+		return nil
+	}
+	if err := checkpoint.RemoveBefore(fsys, floor); err != nil {
+		return err
+	}
+	if err := wal.RemoveBefore(fsys, floor); err != nil {
+		return err
+	}
+	return fsys.SyncDir()
 }
 
 // Submit commits b and returns its LSN, as sequencer.Submit does.

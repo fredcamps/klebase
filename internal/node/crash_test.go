@@ -40,7 +40,7 @@ func seedCount(t *testing.T) int {
 	return n
 }
 
-// faultFS fails one call: the failAt-th Write, Sync, Rename or SyncDir, from 1. The timer
+// faultFS fails one call: the failAt-th Write, Sync, Remove, Rename or SyncDir, from 1. The timer
 // of the node calls it too, so it has a lock and its own random numbers.
 type faultFS struct {
 	*sim.MemFS
@@ -68,6 +68,17 @@ func (f *faultFS) call(size int) (keep int, err error) {
 	}
 	f.failed = true
 	return f.rng.IntN(size + 1), sim.ErrInjected
+}
+
+func newFaultFS(seed uint64) *faultFS {
+	return &faultFS{MemFS: sim.NewMemFS(seed), rng: rand.New(rand.NewPCG(seed, 1))}
+}
+
+func (f *faultFS) Remove(name string) error {
+	if _, err := f.call(0); err != nil {
+		return err
+	}
+	return f.MemFS.Remove(name)
 }
 
 func (f *faultFS) Rename(from, to string) error {
@@ -111,7 +122,7 @@ func TestCrashLoop(t *testing.T) {
 
 func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 	rng := rand.New(rand.NewPCG(seed, 0x6e6f6465))
-	fsys := &faultFS{MemFS: sim.NewMemFS(seed), rng: rand.New(rand.NewPCG(seed, 1))}
+	fsys := newFaultFS(seed)
 	var history []record.Batch   // history[i] must be at LSN i+1
 	var unknown []record.Batch   // the batch whose Submit returned ErrUnknown, if any
 	damaged := map[uint64]bool{} // checkpoints that had a bit flipped
@@ -144,7 +155,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		for range rng.IntN(8) {
 			fail := 0
 			if rng.IntN(4) == 0 {
-				fail = 1 + rng.IntN(4) // a commit has 2 of these calls, a checkpoint 4
+				fail = 1 + rng.IntN(7) // a commit has 2 of these calls, a checkpoint 5 and a clean-up
 			}
 			reports.Reset() // before arm: its lock orders this before a report of the timer
 			fsys.arm(fail)
