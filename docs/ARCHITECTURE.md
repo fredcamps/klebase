@@ -876,7 +876,7 @@ at the root skips nested modules. The web app (`web/`) is generated from `bff.v1
 | Buffer manager (Stage 1) | The tree lives in memory, so there are no pages to cache; the Stage 2 page store (M6) adds one |
 | Query language and optimizer | A key-value API sends requests that are already plans (a point or a range on one store); SQL on top would be a separate layer |
 | Server-side transaction sessions | Server state breaks replica reads and promote |
-| Range (phantom) validation | Costs only the Batches that ask for it, but needs a range-searchable group overlay; phantoms are documented instead |
+| Range (phantom) validation | Costs only the Batches that ask for it, but needs a range-searchable group overlay; phantoms are documented instead. Today: a guard key. Later option: check the range against the keys of recent commits (specs/conditions.md, C-D4) |
 | Built-in TLS, client certificates, login by certificate | A TLS-terminating proxy or sidecar does it better (including certificate reload) and keeps "clone, run one command"; revocation (CRL/OCSP) would have to be built |
 | Disk watermarks | A full disk is a simulated fault; graceful degradation is out of scope |
 | PITR | Needs WAL archiving beyond retention; planned as the M8 stretch (object-store archive) |
