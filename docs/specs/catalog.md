@@ -38,6 +38,10 @@ type Store struct { Name string; ID uint32 }
 func Lookup(ctx context.Context, s *mvcc.Snapshot, name string) (uint32, error)
 // List returns the stores in s, in the order of their names.
 func List(ctx context.Context, s *mvcc.Snapshot) ([]Store, error)
+// Create and Drop return a batch. It is right only if none of its keys changed after s, so
+// the node submits it with UnmodifiedSince(s.LSN()) on each of them.
+func Create(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, uint32, error)
+func Drop(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, error)
 
 // in internal/node
 func (n *Node) CreateStore(ctx context.Context, name string) (id uint32, err error)
@@ -56,9 +60,9 @@ Names and ids
 - CT2. Ids start at 1 and are never used again. After the last u32, CreateStore fails.
 
 Create and drop
-- CT3. Create is one batch: put `n`, `s` and `c`, if the name does not exist and `c` did not
-  change. An existing name is `ErrExists`.
-- CT4. Drop is one batch: delete `n` and `s`, and put `d`, if `n` did not change. A missing
+- CT3. Create is one batch: put `n`, `s` and `c`, if none of them changed since the snapshot
+  where the name did not exist. An existing name is `ErrExists`.
+- CT4. Drop is one batch: delete `n` and `s`, and put `d`, if none of them changed. A missing
   name is `ErrNotFound`.
 - CT5. When a condition of CT3 or CT4 is false, the node reads again and retries. After
   `ErrUnknown` it does not retry: the batch may be saved.

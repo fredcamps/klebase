@@ -671,7 +671,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    e.g. enc("a") = 61 00 01  <  enc("ab") = 61 62 00 01
 
   Stores (namespaces)
-   • catalog in the system database (db_id 0): store name → {store_id, state}; ids come from
+   • catalog in the system database (db_id 0): store name → store_id, and one
+     entry for each id that exists or was dropped (docs/specs/catalog.md); ids come from
      a counter and are never reused, so a new store never sees an old one's versions
    • every read and write is confined to its db_id ‖ store_id prefix; indexes belong to a store
    • names resolve at applied_lsn, data is read at X; stores cannot be renamed
@@ -838,7 +839,7 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 | `internal/btree` | Copy-on-write B+tree over raw ordered bytes; no LSNs | `engine` |
 | `internal/mvcc` | Published snapshot, Apply(group), visibility, GC rule, index maintenance, checkpoint walk | `record`, `keys`, `engine` |
 | `internal/checkpoint` | Checkpoint files | `engine`, `mvcc`, `internal/sim` |
-| `internal/catalog` | Stores and index definitions (db 0) | `keys`, `mvcc` |
+| `internal/catalog` | Stores and index definitions (db 0) | `record`, `mvcc` |
 | `internal/auth` | Users, password hashes, grants, session tokens (db 0) | `keys`, `mvcc`, `internal/sim` (clock for expiry, randomness for salts) |
 | `internal/sequencer` | Groups, validation, maintenance tasks | `record`, `wal`, `mvcc`, `catalog`, `internal/sim` |
 | `internal/replica` | Apply loop over a `FrameSource` interface, re-seeding (the Connect adapter lives in `server`; tests use `sim.Net`) | `record`, `wal`, `mvcc`, `checkpoint`, `internal/sim` |
