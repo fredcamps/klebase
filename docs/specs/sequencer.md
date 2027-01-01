@@ -1,6 +1,6 @@
 # Spec: internal/sequencer, part 1: group commit (M3)
 
-Status: draft · Milestone: M3 · Source: docs/ARCHITECTURE.md Tier 3, ADR 0005
+Status: implemented · Milestone: M3 · Source: docs/ARCHITECTURE.md Tier 3, ADR 0005
 
 ## Goal
 

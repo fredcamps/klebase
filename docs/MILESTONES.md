@@ -345,7 +345,7 @@ Deliverables
 - [ ] Batch rules: conditions checked against the state before the batch;
       duplicate keys → `INVALID_ARGUMENT`; all-or-nothing
 - [ ] Validation against committed state ∪ writes earlier in the same group
-- [ ] `applied_lsn` published only after a whole group is applied
+- [x] `applied_lsn` published only after a whole group is applied
 - [ ] Maintenance tasks (`Task.Step(budget)`): GC and drop sweeps, each with its own
       cursor, ≤ N keys or ~200 µs
 - [ ] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
