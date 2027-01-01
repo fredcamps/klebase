@@ -579,9 +579,10 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
               and never exposed, so a client cannot forge one for the current segment
    WatchWAL ships [ len | crc32c(len ‖ body) | body ]; the replica checks it, then re-frames
               with its own segment_id before appending
-   rotation = Sync the full segment → create the next with its header → Sync it → Sync the
-              directory → only then write to it. Segments are never preallocated or recycled,
-              so no stale valid frame can sit after the tail
+   rotation = create the next segment with its header → Sync it → Sync the directory → only
+              then write to it (the full one is already synced, frame by frame). Segments
+              are never preallocated or recycled, so no stale valid frame can sit after the
+              tail
    sync     = File.Sync (F_FULLFSYNC on macOS, fsync on Linux); never fdatasync (not on darwin)
    recovery: read frames in order, checking CRC and consecutive LSNs.
              bad frame = len over max_frame_bytes or past the end, a tail shorter than the

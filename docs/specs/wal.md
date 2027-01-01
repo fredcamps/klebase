@@ -1,7 +1,8 @@
-# Spec: internal/wal, the write-ahead log (M1)
+# Spec: internal/wal, the write-ahead log (M1, rotation in M3)
 
-Status: done (2026-12-27) · Milestone: M1 · Source: docs/MILESTONES.md "M1" (frame format,
-recovery, Append, segment file, "Done when"), docs/ARCHITECTURE.md Tier 4 (WAL)
+Status: M1 done (2026-12-27); rotation (G1-G8, tests 23-28) draft ·
+Milestone: M1, M3 · Source: docs/MILESTONES.md "M1" (frame format, recovery, Append, segment
+file, "Done when") and "M3" (rotation), docs/ARCHITECTURE.md Tier 4 (WAL)
 
 ## Goal
 
@@ -16,10 +17,12 @@ In M1:
 - `Append`: one frame, one write and one Sync per group; a failure poisons the log
 - recovery: torn tail, resync scan, the header-only rule, the name check, the final
   Sync, then replay
-- one segment only; the crash loop over `KLEBASE_SEEDS` seeds
+- one segment only (until M3); the crash loop over `KLEBASE_SEEDS` seeds
 
-Not here: rotation and the 64 MiB cap (M3); SetHorizon (M3); retention and checkpoints
-(M3); group commit and LSN assignment (`internal/sequencer`, M3); preallocation (never).
+Added in M3: rotation, a log of many segments (G1-G8).
+
+Not here: SetHorizon (M3); deleting old segments and checkpoints (M3, later steps);
+group commit and LSN assignment (`internal/sequencer`, M3); preallocation (never).
 
 Needs from `internal/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
 first, in the step that uses it):
@@ -108,19 +111,45 @@ Append
   the pages clean, so a retry can succeed and persist nothing).
 - A5. A group with `FirstLSN ≠ NextLSN()` returns `ErrBadLSN` and is not written.
 
-Recovery, in this order
+Rotation (M3)
+- G1. A segment holds at most 64 MiB. If the next frame does not fit, `Append` first
+  creates the next segment (H3) with the same timeline and first_lsn = `NextLSN()`, then
+  writes the frame there. A group is never split over two segments.
+- G2. The old segment needs no Sync of its own: every frame in it was Synced by
+  `Append` or by recovery, and a failed Sync poisons the log.
+- G3. If any step of a rotation fails, the log is poisoned (A3) and the group is not
+  written.
+
+Recovery of many segments (M3)
+- G4. Segments are read in name order, one at a time. The first must have first_lsn 1.
+  Each later one must start at the previous one's last LSN + 1, with a timeline that is
+  not lower. Anything else is `ErrCorrupt`: a segment is missing.
+- G5. Only the last segment may have a torn tail. In an earlier one, a bad frame, a bad
+  header or no frame at all is `ErrCorrupt`, and nothing is truncated.
+- G6. A header-only last segment is replaced (R6) only if the first_lsn in its name is
+  the last recovered LSN + 1. Otherwise it is `ErrCorrupt`: a segment before it is
+  missing.
+- G7. Groups are replayed segment by segment, so at most one segment is in memory.
+  Earlier segments are already durable; the last one is rewritten and Synced before its
+  groups are replayed (R8). If `Open` returns an error, the groups of earlier segments
+  may have been replayed, so the caller must throw its state away.
+- G8. Limit, documented, not a bug: if the whole last file disappears, the log looks
+  complete but shorter. A crash cannot do this (H3 Syncs the directory first); a person
+  deleting files can.
+
+Recovery of one segment, in this order
 - R1. List the directory. Names not ending in `.wal` are ignored. A `.wal` name that
-  does not parse as `%08x-%016x.wal` is `ErrCorrupt`; in M1 so is a second `.wal`
-  file. No `.wal` file: create the first segment (H3, H4).
-- R2. Read the whole segment (M1: one `ReadAt` of its size; the M3 cap bounds it).
+  does not parse as `%08x-%016x.wal` is `ErrCorrupt`. No `.wal` file: create the
+  first segment (H3, H4).
+- R2. Read the whole segment (one `ReadAt` of its size; G1 bounds it).
 - R3. Header: a file no longer than 29 bytes is an unfinished creation (handled in
   R6). A longer file with an invalid header is `ErrCorrupt`.
 - R4. Frames: walk from offset 29. Each valid frame must decode (F5) and its
   `first_lsn` must be the previous last LSN + 1 (the first frame: the header's
   first_lsn); a gap is `ErrCorrupt`.
-- R5. At the first bad frame, at offset o, run the resync scan: every later offset p
-  is a candidate if `p + 8 ≤ size`, its `len ≤ MaxBodyLen` and `len ≤ size − p − 8`,
-  and the byte at `p + 8` equals the segment's fmt (this check is skipped when
+- R5. In the last segment, at the first bad frame, at offset o, run the resync
+  scan: every later offset p is a candidate if `p + 8 ≤ size`, its `len ≤ MaxBodyLen`
+  and `len ≤ size − p − 8`, and the byte at `p + 8` equals the segment's fmt (this check is skipped when
   `len = 0`, so the scan never reads past the frame or the end). Only candidates get
   a CRC check. A candidate whose CRC passes means a valid frame after a bad one:
   `ErrCorrupt`. No such candidate: the bad frame is a torn tail; truncate the file
@@ -128,14 +157,15 @@ Recovery, in this order
 - R6. Header-only rule, after R5: a segment no longer than its header (valid header
   or not, because its header or directory entry may never have been synced) is
   removed, the directory is Synced, and a new segment is created (H3) with
-  first_lsn = last recovered LSN + 1 (M1: always 1, timeline 1).
+  first_lsn = last recovered LSN + 1, in the timeline of the segment before it (1 if
+  there is none).
 - R7. Name check, after R6: a segment whose name (timeline, first_lsn) disagrees with
   its header is `ErrCorrupt`.
 - R8. Rewrite the segment, then Sync it, before returning, truncated or not. A killed
   process leaves unsynced bytes readable, and after a failed fsync the OS may call them
   clean, so a Sync alone would save nothing (known issue 22). Recovery cannot know if a
   Sync failed before, so it does this at every start. A failure returns the I/O error
-  and replays nothing.
+  and replays nothing from this segment. Only the last segment needs this (G2).
 - R9. Only after R8: call `replay` for each recovered group in LSN order; a replay
   error is returned as is. On any error `Open` closes the file and replays nothing
   after the error.
@@ -184,7 +214,8 @@ Step 4, recovery (MemFS)
     removed and a new one is created before the first Append; a short file with a
     bad header too (R3, R6).
 18. A name that disagrees with its header, a malformed `.wal` name and a second
-    `.wal` file are each `ErrCorrupt` (R1, R7).
+    `.wal` file are each `ErrCorrupt` (R1, R7). From M3, a
+    second `.wal` file is allowed if it follows the first (test 25).
 19. After a process restart (no power loss), recovery Syncs before it returns; a
     failed Sync there returns the error and replays nothing (R8, R9).
 
@@ -207,9 +238,9 @@ Step 6, bit flips after crashes (M2, MemFS, `KLEBASE_SEEDS` seeds)
     - the last valid frame: every group before it, and no error (R10)
     - the torn tail: every group (R5)
 
-    When `Open` returns `ErrCorrupt`, it replays nothing. With 50 seeds or more,
-    every place is hit at least once. A seed that leaves no segment, or one no longer
-    than its header, is skipped: test 17 covers it.
+    When `Open` returns `ErrCorrupt`, it replays nothing from the damaged segment (G7).
+    With 50 seeds or more, every place is hit at least once. A seed that leaves no
+    segment, or one no longer than its header, is skipped: test 17 covers it.
 
 Step 7, a restart after a failed Sync (M3, known issue 22)
 22. The Sync of a group that fills more than one page fails; the process restarts, and
@@ -217,11 +248,30 @@ Step 7, a restart after a failed Sync (M3, known issue 22)
     many seeds, recovery returns every group. The crash loop (test 20) also restarts
     after a failed Sync.
 
+Step 8, rotation (M3, MemFS, with a small segment limit)
+23. Groups that fill several segments come back in order after a reopen. No segment is
+    over the limit, a frame that fits exactly does not rotate, and each name has the
+    first_lsn of its first frame (G1).
+24. Every step of a rotation fails once: create, write the header, Sync, SyncDir. The log
+    is poisoned; after a restart, or a power loss, every acknowledged group is there, the
+    failed group is not, and the log accepts new groups (G3, R6).
+25. A missing first, middle or next-to-last segment is `ErrCorrupt`, also when the last
+    one is header-only; so is a lower timeline (G4, G6).
+26. In an earlier segment, a flipped bit in any frame, also the last one, a cut tail, and
+    a file with only a header are each `ErrCorrupt`, and the file is not changed (G5).
+27. An error in the last segment: only groups of earlier segments were replayed (G7).
+28. The crash loops (tests 20 and 21) use a small random segment limit, so that crashes
+    also hit rotations. Test 21 gets a new place, an earlier segment: `ErrCorrupt`. Both
+    check that they rotated.
+
 Verification (mutation checks, run by hand, not committed)
 - Removing the Sync in `Append` makes test 20 fail.
 - Removing the Sync in recovery (R8) makes test 20 fail.
 - Removing the resync scan (R5) makes test 21 fail.
 - Removing the Rewrite in recovery (R8) makes tests 20 and 22 fail.
+- Removing the SyncDir when a segment is created makes test 28 fail.
+- Accepting a torn tail in an earlier segment makes test 26 fail: the file changes.
+- Removing the first_lsn check between segments makes test 25 fail.
 
 ## Decisions
 
@@ -240,3 +290,7 @@ Verification (mutation checks, run by hand, not committed)
   promise that recovery never returns `ErrCorrupt` without a flip.
 - W8 (decided 2027-01-01): recovery rewrites the segment at every start, with no marker
   file: the disk that just failed would have to save the marker.
+- W9 (decided 2027-01-01): `Append` rotates by itself, so the sequencer does not change. The one
+  group that triggers it waits for two more Syncs, the file and the directory.
+- W10 (decided 2027-01-01): recovery replays segment by segment (G7) instead of reading the whole
+  log first. A caller must already throw its state away when `Open` fails.
