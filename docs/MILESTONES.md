@@ -10,22 +10,23 @@ with answers, are collected in [Q_and_A.md](Q_and_A.md).
 |---|---|---|---|
 | M0 | Design and repository skeleton | Week 0 | Done |
 | M1 | Write-ahead log and crash simulation | 2026-12-30 | Done (2026-12-27) |
-| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 (demo) | Done (2026-12-31) |
-| M3 | Sequencer, transactions, GC, checkpoints | After demo | In progress |
-| M4a | API, Go SDK and asynchronous replica | After demo | Not started |
+| M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 | Done (2026-12-31) |
+| M3 | Sequencer, transactions, GC, checkpoints | No date yet | In progress |
+| M4a | API and Go SDK, one node | After M3 | Not started |
 | M4b | Users, grants and sessions | After M4a | Not started |
-| M5 | Web IDE, metrics, README, demo | After demo | Not started |
-| M5+ | Secondary and unique indexes, IndexScan | After M5 | Deferred |
+| M5 | Web IDE, metrics, README, then the demo | After M4b | Not started |
+| M5+ | Asynchronous replica first, then secondary and unique indexes | After M5 | Deferred |
 | M6 | Stretch: on-disk copy-on-write B+tree | After M5 | Optional |
-| M7 | Stretch: Raft-based failover | After M6 | Optional |
+| M7 | Stretch: Raft-based failover | After M6 and the replica (M5+) | Optional |
 | M8 | Stretch: object-store archive and point-in-time recovery | After M5 (needs only M3) | Optional |
 | M9 | Stretch: block device page store | After M6 | Optional |
-| M10 | Stretch: workload features (DAG orchestrator) | After M5 (needs only M4b) | Optional |
+| M10 | Stretch: workload features (DAG orchestrator) | After M5 (Watch needs the replica's log stream, M5+) | Optional |
 
-Demo target: M1 + M2 working and tested by 2027-01-05. M3 onwards continues
-after the demo.
+Demo: at the end of M5, after the Web IDE and the metrics. It gets a date when M3 is
+done. (Until 2027-01-01 the plan was a demo of M1 + M2 on 2027-01-05.)
 
-Rule: M1–M5 are the core project. Stretch milestones only start after M5 ships.
+Rule: M1–M5 are the core project, with one node. M5+ and the stretch milestones only start
+after M5 ships.
 
 ---
 
@@ -48,22 +49,23 @@ One line per feature. Details and done criteria are in the milestone sections be
 | Checkpoints, WAL rotation and retention | M3 |
 | Stores: create, drop, list (catalog in the system database) | M3 |
 | Connect-RPC API | M4a |
-| Replica token for WatchWAL, AckWAL and FetchCheckpoint | M4a |
 | Auth inside the database: users, PBKDF2 passwords, HMAC session tokens, grants per store | M4b |
 | User admin RPCs; the SDK `Session` logs in | M4b |
 | Request and connection limits, config file, graceful shutdown | M4a |
 | Interactive transactions in the Go SDK (optimistic) | M4a |
 | SDK `Insert`: create-only write that fails if the key exists | M4a |
-| Asynchronous read replica with re-seeding and manual promote | M4a |
-| Read-your-writes with `AT_LEAST(token)` | M4a |
-| Web IDE: record editor, time-travel slider, replication panel | M5 |
+| Web IDE: record editor, time-travel slider | M5 |
 | BFF (separate module): UI-shaped `bff.v1` API, HttpOnly sessions, CSP; `--demo` node control | M5 |
 | OpenMetrics endpoint and one benchmark | M5 |
+| Demo, after the Web IDE and the metrics | M5 |
 
-### Stretch (after M5)
+### After M5
 
 | Feature | Milestone |
 |---|---|
+| Asynchronous read replica with re-seeding and manual promote; replica token | M5+ |
+| Read-your-writes across nodes with `AT_LEAST(token)` | M5+ |
+| Web IDE replication panel; Promote in `--demo` | M5+ |
 | Secondary and unique indexes, IndexScan | M5+ |
 | On-disk copy-on-write B+tree: 4 KB pages, page cache, safe page reuse | M6 |
 | Raft-based automatic failover | M7 |
@@ -96,8 +98,9 @@ yet; the Watch and DeleteRange gaps are planned as stretch work in M10.
 
 Usable from M4b behind a TLS proxy (M4a if everything runs on one host); polling works
 until a Watch exists. The orchestrator handles the rest itself: state encoded in keys
-until indexes (M5+); heartbeat keys plus CAS for leases; a counter key with
-`expected_version` for concurrency limits (no range validation); manual promote until M7.
+until indexes (M5+, after the replica); heartbeat keys plus CAS for leases; a counter key with
+`expected_version` for concurrency limits (no range validation); one node until M5+,
+then manual promote until M7.
 
 The orchestrator must:
 1. Run tasks at least once, and make them idempotent: a task can run twice after a
@@ -407,46 +410,28 @@ Review questions
 
 ---
 
-## M4a — API, Go SDK and asynchronous replica
+## M4a — API and Go SDK
 
-**Goal:** a network API and a read replica that streams the WAL.
+**Goal:** a network API and a Go SDK for one node. The replica comes in M5+.
 
-**In plain words:** you put Klebase on the network and give it a twin. Clients
-talk to it through the Go SDK. A second node copies the log as it
-is written and answers reads; if the first node dies, you restart the second
-as the new primary.
-*Demo:* write on the primary, read the same version on the replica with
-`AT_LEAST(token)`; kill the primary and promote the replica.
+**In plain words:** you put Klebase on the network. Clients talk to it through the Go SDK.
+*Demo:* a Go program runs a transaction over the network; kill and restart the node, and
+every answered write is still there.
 
 Deliverables
 - [ ] Connect-RPC service: Put, Delete, Batch, Get, RangeScan, CreateStore, DropStore,
-      ListStores, WatchWAL, AckWAL, FetchCheckpoint, Status, Health; Status returns only counters,
-      LSNs, (lsn, time) samples and the role
+      ListStores, Status, Health; Status returns only counters, LSNs, (lsn, time) samples
+      and the role
 - [ ] 30 s deadline on client RPC reads → `DEADLINE_EXCEEDED`
 - [ ] Error codes as in the architecture (ABORTED, OUT_OF_RANGE, …)
-- [ ] Replica: stream frames, append to own WAL, `Apply()` (same code as recovery)
-- [ ] `sim.Net`: simulated replica link with dropped, delayed and reordered messages
-- [ ] `AT_LEAST(token)` reads on the replica
-- [ ] WAL retention cap; `OUT_OF_RANGE` (same history, too old) → replica re-seeds from a
-      checkpoint; a different history or a replica ahead of the primary → stop and keep
-      the data until an operator restarts it with `--reseed`
-- [ ] `internal/replica` reads frames through a `FrameSource` interface: Connect adapter in
-      `internal/server`, `sim.Net` in tests
-- [ ] Promote = restart the replica with `role = primary` (no promote RPC)
-- [ ] Promote starts a new segment with timeline + 1; the replica re-frames shipped
-      frames with its own `segment_id`
-- [ ] WatchWAL message limit = `max_frame_bytes` + 64 KiB; paged RangeScan
-- [ ] Connect interceptors for unary and streaming RPCs
+- [ ] Paged RangeScan
+- [ ] Connect interceptors for unary RPCs
 - [ ] Until M4b, client RPCs need no login, so the server refuses to listen on a
       non-loopback address
-- [ ] Replica token (`replica_token_file`) for WatchWAL, AckWAL and FetchCheckpoint only, compared
-      as SHA-256 digests in constant time; secret files readable by group or others →
-      refuse to start
 - [ ] `proto/klebase/v1` and public generated code in `gen/klebase/v1` (ask before adding
       `protoc-gen-go`, `protoc-gen-connect-go` or `buf`)
-- [ ] `pkg/client`: `Conn` (one per cluster) + `Session` (latest `AT_LEAST` token), the
-      data calls and store admin (CreateStore, DropStore, ListStores); never imports
-      `internal/` (checked in CI)
+- [ ] `pkg/client`: `Conn` (one per cluster) + `Session`, the data calls and store admin
+      (CreateStore, DropStore, ListStores); never imports `internal/` (checked in CI)
 - [ ] Request limits (key, value, batch, message size) and a connection limit
 - [ ] HTTP/1.1 and h2c on one port (TLS belongs to a proxy)
 - [ ] Config file (`klebase.conf`); flags override it
@@ -457,99 +442,87 @@ Deliverables
       `Put` stays an upsert
 - [ ] SDK prefix scan (`ScanPrefix`), with a short guide to key design (separators,
       fixed-length numbers)
-- [ ] Replica publishes `gc_horizon` only from applied `SetHorizon` ops
-- [ ] Resolve known design issues 9, 11–14, 19, 23, 24, 28, 30, 33–35, 37–40, 44 (replica), 48, 50, 54 and 55 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 13, 35, 37 (poisoned), 38, 40, 50 and 54 in ARCHITECTURE.md before coding
 
 Done when
-- The replica's history is always a prefix of the primary's, with dropped,
-  delayed and reordered link faults turned on
-- A replica down longer than WAL retention re-seeds and catches up
-- Oracle check 12 passes on the primary and the replica (check 11 waits for M4b)
+- Oracle check 12 passes (check 11 waits for M4b)
 
 Concepts to study first
-- Log shipping; read-your-writes with causality tokens
-- Asynchronous vs synchronous replication trade-offs
-- Constant-time comparison; why secrets never go in flags
 - TLS termination at a proxy or sidecar: what it protects and what it leaves open
 - Optimistic concurrency control: backward validation
 
 Review questions
-1. What data can be lost on failover, and why?
-2. Why can a dead replica take down a primary, and how do you prevent it?
-3. Why do SDK transactions need no Begin RPC, and what anomaly is still possible?
-4. What does a TLS-terminating proxy protect, and what does it leave open?
-5. The primary comes back with an empty disk. Why must the replica not re-seed from it?
+1. Why do SDK transactions need no Begin RPC, and what anomaly is still possible?
+2. What does a TLS-terminating proxy protect, and what does it leave open?
 
 ---
 
 ## M4b — Users, grants and sessions
 
-**Goal:** real users with passwords and per-store permissions, checked on every node.
+**Goal:** real users with passwords and per-store permissions.
 
 **In plain words:** people log in with a user and password, and Klebase checks on every
-call what that user may do. Users live inside the database, so the replica knows them too.
+call what that user may do. Users live inside the database, so a replica (M5+) will know
+them too.
 *Demo:* a READ-only user is refused a Put with `PERMISSION_DENIED`; after `LogoutAll`, an
-old token gets `UNAUTHENTICATED` on the replica as well, once it has applied the change.
+old token gets `UNAUTHENTICATED`.
 
 Deliverables
 - [ ] Auth in `internal/auth`: users (never-reused `user_id`) and grants in db 0, PBKDF2
       hashes, HMAC session tokens with `user_id`, `token_epoch` and expiry; admin
-      bootstrap from `admin_password_file` on a primary only; dummy hash for unknown users
+      bootstrap from `admin_password_file`; dummy hash for unknown users
 - [ ] RPCs: Login, LogoutAll, ChangePassword, WhoAmI, CreateUser, DropUser, ListUsers,
       Grant, Revoke; every other client RPC needs a session token and a grant
 - [ ] Login limits on the node: per user and per caller, a cap on concurrent PBKDF2
       checks → `RESOURCE_EXHAUSTED`
-- [ ] `hmac_key_file` (the same on every node); the replica refuses user authentication
-      past a configurable lag limit (off in `--demo`)
+- [ ] `hmac_key_file`; secret files readable by group or others → refuse to start
 - [ ] SDK: `conn.Login` returns a `Session` holding the token; `sess.Close()` forgets it;
       `sess.LogoutAll`, `WhoAmI`, `ChangePassword` and user admin calls
 - [ ] Remove the loopback-only rule from M4a; warn at start when listening on a
       non-loopback address
-- [ ] Resolve known design issues 10, 25, 26, 29, 36, 40, 43, 46, 47, 48, 53 and 58 in ARCHITECTURE.md before coding
+- [ ] Resolve known design issues 25, 29, 36 (admin file, key length), 40, 43, 46, 47, 48
+      (admin) and 58 in ARCHITECTURE.md before coding
 
 Done when
-- Oracle check 11 passes on the primary and the replica
-- Revoke, DropUser and LogoutAll take effect on a node's next call once that node has
-  applied the change
+- Oracle check 11 passes
+- Revoke, DropUser and LogoutAll take effect on the next call
 
 Concepts to study first
-- Password hashing (why slow), HMAC, timing attacks
+- Password hashing (why slow), HMAC, timing attacks; why secrets never go in flags
 - Stateless tokens vs session tables: what revocation costs
 
 Review questions
-1. How does the replica verify a session token it never issued, and what does
-   revoking that token cost?
+1. How is a session token checked without a session table, and what does revoking it cost?
 2. Why does Login time not reveal whether a user exists?
 3. Why does closing a session not revoke its token?
 
 ---
 
-## M5 — Web IDE, metrics, README, demo
+## M5 — Web IDE, metrics, README, then the demo
 
 **Goal:** something a newcomer understands in 30 seconds and an engineer
 can explore in 5 minutes.
 
 **In plain words:** you make it visible. A small web page shows a record
-editor with a conflict button, a time-travel slider, and both nodes side by
-side with kill, restart and promote buttons, plus a recording of the crash
-test.
-*Demo:* the 3-minute video.
+editor with a conflict button, a time-travel slider, and kill and restart buttons
+for the node, so you see it recover. The demo comes last, once the Web IDE and the
+metrics work.
+*Demo:* the 3-minute video, with a recording of the crash test.
 
 Deliverables
-- [ ] Web IDE with three panels: record editor with conflict demo, time-travel slider,
-      replication panel (telemetry numbers from Status)
-- [ ] Recording of the 10,000-seed crash-loop test for the demo
-- [ ] `Dockerfile` (static binary, non-root) and a two-node `docker compose` setup; see
+- [ ] Web IDE with two panels: record editor with conflict demo, time-travel slider
+      (telemetry numbers from Status; the replication panel comes in M5+)
+- [ ] `Dockerfile` (static binary, non-root) and a one-node `docker compose` setup; see
       [DEPLOYMENT.md](DEPLOYMENT.md)
 - [ ] BFF as a separate Go module (`bff/`, path `klebase-bff`, joined by `go.work`):
       `bff.v1` (Auth, Records, Timeline, Cluster, Demo) built only on `pkg/client`;
       `__Host-session` cookie (HttpOnly, Secure, SameSite=Strict), Origin check, login
-      rate limits; `--demo` runs both nodes on loopback and adds Kill / Restart / Promote
-      for superusers
+      rate limits; `--demo` runs one node on loopback and adds Kill / Restart for
+      superusers
 - [ ] XSS defences: strict CSP with Trusted Types; `web/` lint bans `dangerouslySetInnerHTML`;
       tests prove the cookie is HttpOnly and the browser bundle has no `klebase.v1` client
 - [ ] `Makefile` and CI run vet and tests in both Go modules
-- [ ] `--demo` bootstrap: generates the nodes' secret files (mode 0600) in its data
+- [ ] `--demo` bootstrap: generates the node's secret files (mode 0600) in its data
       directory, seeds a demo store and user, and prints that user's name and password,
       so one command runs the demo
 - [ ] Resolve known design issues 21, 29 (BFF part), 49, 50, 57 and 59 in ARCHITECTURE.md before coding
@@ -557,7 +530,8 @@ Deliverables
 - [ ] README: pitch, architecture diagram, how to run, guarantees,
       known limitations, "deliberately not built"
 - [ ] One benchmark with numbers and the machine it ran on
-- [ ] 3-minute demo video
+- [ ] Last, after the Web IDE and the metrics: a recording of the 10,000-seed crash-loop
+      test, and the 3-minute demo video
 
 Done when
 - A stranger can clone, run one command, and see the demo working
@@ -565,7 +539,64 @@ Done when
 
 ---
 
-## M5+ — Secondary indexes (after M5)
+## M5+ — Asynchronous replica (after M5, before the indexes)
+
+**Goal:** a read replica that streams the WAL. Moved here from M4a on 2027-01-01, so that
+the first demo needs only one node.
+
+**In plain words:** you give Klebase a twin. A second node copies the log as it is written
+and answers reads; if the first node dies, you restart the second as the new primary.
+*Demo:* write on the primary, read the same version on the replica with
+`AT_LEAST(token)`; kill the primary and promote the replica.
+
+Deliverables
+- [ ] RPCs WatchWAL, AckWAL and FetchCheckpoint; WatchWAL message limit =
+      `max_frame_bytes` + 64 KiB; Connect interceptors for streaming RPCs
+- [ ] Replica: stream frames, append to own WAL, `Apply()` (same code as recovery)
+- [ ] `sim.Net`: simulated replica link with dropped, delayed and reordered messages
+- [ ] `AT_LEAST(token)` reads on the replica; the SDK `Session` keeps its latest token
+- [ ] WAL retention cap; `OUT_OF_RANGE` (same history, too old) → replica re-seeds from a
+      checkpoint; a different history or a replica ahead of the primary → stop and keep
+      the data until an operator restarts it with `--reseed`
+- [ ] `internal/replica` reads frames through a `FrameSource` interface: Connect adapter in
+      `internal/server`, `sim.Net` in tests
+- [ ] Promote = restart the replica with `role = primary` (no promote RPC)
+- [ ] Promote starts a new segment with timeline + 1; the replica re-frames shipped
+      frames with its own `segment_id`
+- [ ] Replica token (`replica_token_file`) for WatchWAL, AckWAL and FetchCheckpoint only,
+      compared as SHA-256 digests in constant time
+- [ ] Replica publishes `gc_horizon` only from applied `SetHorizon` ops
+- [ ] Users on the replica: the same `hmac_key_file` on every node; admin bootstrap on a
+      primary only; the replica refuses user authentication past a configurable lag limit
+      (off in `--demo`)
+- [ ] Web IDE: replication panel; `--demo` runs both nodes and adds Promote; a two-node
+      `docker compose` setup
+- [ ] Resolve known design issues 9–12, 14, 19, 23, 24, 26, 28, 30, 33, 34, 36 (replica), 37
+      (readiness), 39, 44 (replica), 48 (`cluster_id`), 53 and 55 in ARCHITECTURE.md before
+      coding
+
+Done when
+- The replica's history is always a prefix of the primary's, with dropped,
+  delayed and reordered link faults turned on (oracle check 6)
+- A replica down longer than WAL retention re-seeds and catches up
+- Oracle checks 11 and 12 pass on the primary and the replica
+- Revoke, DropUser and LogoutAll take effect on a node's next call once that node has
+  applied the change
+
+Concepts to study first
+- Log shipping; read-your-writes with causality tokens
+- Asynchronous vs synchronous replication trade-offs
+- Constant-time comparison
+
+Review questions
+1. What data can be lost on failover, and why?
+2. Why can a dead replica take down a primary, and how do you prevent it?
+3. The primary comes back with an empty disk. Why must the replica not re-seed from it?
+4. How does the replica verify a session token it never issued?
+
+---
+
+## M5+ — Secondary indexes (after the replica)
 
 - Resolve known design issues 2 (typed attribute encoding) and 3 (index lifecycle) first
 - CreateIndex / DropIndex with never-reused `idx_id` and `created_lsn` in the catalog
@@ -587,6 +618,7 @@ Done when
 
 ## M7 — Stretch: Raft-based failover
 
+- Needs the replica (M5+)
 - Replace manual promote with consensus (etcd-io/raft; a new dependency, ask first)
 - Three nodes: a majority of two is both, so two nodes cannot survive a failure
 - Validation moves to apply time, in log order
@@ -616,7 +648,7 @@ Deliverables
       local segment only after its archive Put succeeded
 - [ ] Restore to time T: newest archived checkpoint before T, then archived segments up
       to the last frame with `commit_unix_ms ≤ T`, into a new data directory
-- [ ] Bootstrap a new replica from the archive
+- [ ] Bootstrap a new replica from the archive (needs the replica, M5+)
 - [ ] Resolve known design issue 32 in ARCHITECTURE.md before coding
 
 Done when
@@ -664,7 +696,8 @@ orchestrator"), without changing anything in "Deliberately not built".
 bulk, update several stores at once, get narrower permissions and long-lived keys, and
 write a correct client in any language.
 
-Depends on M4b (grants); Watch and DeleteRange also touch M3 GC and checkpoints.
+Depends on M4b (grants) and, for Watch, on WatchWAL (M5+); Watch and DeleteRange also touch
+M3 GC and checkpoints.
 
 Deliverables
 - [ ] Client `Watch(store, prefix, from_lsn)`: WatchWAL frames filtered by store, key prefix

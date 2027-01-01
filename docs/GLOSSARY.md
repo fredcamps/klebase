@@ -782,8 +782,9 @@ Klebase on `localhost:7070`.
 BFF, and a conflict comes back as "someone changed this; here are the current
 values".
 
-**`--demo` mode.** A BFF flag for the demo: the BFF runs both nodes itself, on
-loopback only, and adds the kill, restart and promote buttons for superusers.
+**`--demo` mode.** A BFF flag for the demo: the BFF runs the nodes itself (one in M5,
+two from M5+), on loopback only, and adds the kill and restart buttons for superusers,
+and from M5+ also promote.
 
 **`klebase.conf` and secret files.** The config file (one `key = value` per
 line; flags override it). The first admin password, the HMAC key and the

@@ -2,7 +2,7 @@
 
 A key-value database written from scratch in Go, to show how real databases
 stay correct when machines crash: a write-ahead log, a copy-on-write B+tree
-with snapshot reads, a single-writer transaction sequencer, and an
+with snapshot reads, a single-writer transaction sequencer, and (planned) an
 asynchronous read replica, all tested by deterministic crash simulation.
 
 > **Status:** work in progress. Built and tested: the log with crash recovery,
@@ -37,7 +37,7 @@ with a short example.
 ## How requests flow
 
 ```text
-Browser ──bff.v1 + cookie──▶ BFF ──pkg/client──▶ Klebase primary ──WAL stream──▶ replica
+Browser ──bff.v1 + cookie──▶ BFF ──pkg/client──▶ Klebase primary ──WAL stream──▶ replica (M5+)
 Go program ────────────────────────pkg/client──▶ Klebase (writes: primary; reads: any node)
 ```
 
@@ -65,7 +65,7 @@ are left out on purpose.
 | Copy-on-write B+tree | Readers walk an immutable snapshot with no locks |
 | MVCC | Old versions are kept for a retention window; time-travel reads |
 | Sequencer | One writer: group commit, compare-and-set batches, GC, checkpoints |
-| Replica | Streams the WAL and serves reads; manual promotion |
+| Replica (M5+) | Streams the WAL and serves reads; manual promotion |
 | `internal/sim` | Seeded simulation of crashes, torn writes, failed fsyncs, slow links |
 
 Full design and the reasoning behind each choice:
@@ -74,7 +74,7 @@ Full design and the reasoning behind each choice:
 ## Guarantees
 
 Each guarantee is checked by a simulation test over thousands of seeds, once
-its part is built (the last one comes with the replica, M4a).
+its part is built (the last one comes with the replica, M5+).
 
 - An acknowledged write is never lost after a crash. (A bit flip in the very last
   synced log frame is indistinguishable from a torn write; see the architecture.)
@@ -113,8 +113,8 @@ using the SDK) re-reads and retries.
 
 ## Known limitations (on purpose)
 
-No automatic failover (manual promote only; Raft is a stretch goal), no
-sharding, no locking transactions (interactive transactions are optimistic,
+One node until the replica is built (M5+). No automatic failover (manual
+promote only; Raft is a stretch goal), no sharding, no locking transactions (interactive transactions are optimistic,
 in the Go SDK), no protection against phantom reads, no foreign keys, a single
 database (stores are the namespace, and cannot be renamed), no
 secondary indexes yet (planned after M5), no built-in TLS (run it behind a
@@ -137,7 +137,7 @@ See "Deliberately not built" in the architecture document for the reasons.
 | `internal/catalog` | Stores (in the system database) |
 | `internal/auth` | Users, grants and session tokens (in the system database) |
 | `internal/sequencer` | Single writer: group commit, validation, GC, checkpoints |
-| `internal/replica` | Replica apply loop and re-seeding |
+| `internal/replica` | Replica apply loop and re-seeding (M5+) |
 | `internal/server` | Connect-RPC API |
 | `internal/sim` | Simulation runtime and fault injection |
 | `pkg/simrand` | Randomness: the OS source and a seeded one (public, for the BFF) |

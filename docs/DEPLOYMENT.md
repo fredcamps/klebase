@@ -5,7 +5,8 @@ M5) on Kubernetes. Terms are explained in the [glossary](GLOSSARY.md); the
 exact behaviour is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 > **Status:** nothing here is built yet. Running locally and with Docker is an
-> M5 deliverable; Kubernetes is a stretch goal after M5. Config key and flag
+> M5 deliverable, with one node; the replica and everything with two nodes come in
+> M5+. Kubernetes is a stretch goal after that. Config key and flag
 > names below are indicative and get fixed in M4a.
 
 ---
@@ -17,8 +18,8 @@ exact behaviour is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | Thing | Why |
 |---|---|
 | A data directory | Holds the WAL and checkpoints. Everything Klebase must not lose lives here |
-| One TCP port | Serves HTTP/1.1 and h2c for clients and the replica link |
-| Secret files | `admin_password_file` (used on the first start of a primary), `hmac_key_file` (the same on every node) and `replica_token_file`, readable only by their owner (`0400` or `0600`), or Klebase refuses to start |
+| One TCP port | Serves HTTP/1.1 and h2c for clients and the replica link (M5+) |
+| Secret files | `admin_password_file` (used on the first start of a primary), `hmac_key_file` (the same on every node) and `replica_token_file` (M5+), readable only by their owner (`0400` or `0600`), or Klebase refuses to start |
 | `klebase.conf` | One `key = value` per line; command-line flags override it |
 
 A minimal `klebase.conf` for a primary:
@@ -31,10 +32,10 @@ advertise_addr     = klebase-0:7070     # the stable name other nodes and client
 retention          = 10m
 admin_password_file = /run/secrets/admin_password
 hmac_key_file      = /run/secrets/hmac_key
-replica_token_file = /run/secrets/replica_token
+replica_token_file = /run/secrets/replica_token   # M5+
 ```
 
-A replica uses `role = replica`, its own `advertise_addr`, and adds
+A replica (M5+) uses `role = replica`, its own `advertise_addr`, and adds
 `primary_addr = klebase-0:7070`. It resolves that name again on every
 reconnect, so a primary that comes back with a new IP is still found.
 
@@ -55,10 +56,10 @@ reconnect, so a primary that comes back with a new IP is still found.
   (e.g. 900MiB for a 1 GiB limit). Go reads the CPU limit by itself, but not
   the memory limit, and the Stage 1 tree lives in memory.
 
-### Two nodes with Docker Compose
+### Docker Compose
 
-`docker compose up` starts `klebase-0` (primary) and `klebase-1` (replica),
-each with its own named volume and the secret files as Compose secrets, plus
+`docker compose up` starts `klebase-0` (primary) with its own named volume and the
+secret files as Compose secrets, and from M5+ also `klebase-1` (replica), plus
 `klebase-bff` serving the UI on `localhost:8080`. Check the secret files'
 permissions on the host: Compose keeps them.
 
@@ -70,13 +71,13 @@ The BFF (`klebase-bff`) is a separate binary that serves the web UI and its
 - It needs the Klebase addresses (`primary_addr`, optional `read_addr`) and
   nothing secret: users log in with their own passwords, and the Klebase
   session token stays in the BFF's memory. Only `--demo` handles secrets: it
-  generates the secret files for the two nodes it runs.
+  generates the secret files for the nodes it runs.
 - It must run behind HTTPS in production: the session cookie is `Secure`.
   Chrome and Firefox allow `Secure` cookies on `http://localhost`, so local
   runs work there; Safari is unverified, so test it before the demo.
 - Sessions live in memory: restarting the BFF logs everyone out, and one
   instance is supported (known issue 21).
-- `--demo` runs the two nodes itself and refuses to listen on anything but
+- `--demo` runs the nodes itself (one in M5, two from M5+) and refuses to listen on anything but
   loopback.
 
 ### Caveat: durability on macOS
@@ -95,7 +96,7 @@ they run against the simulated filesystem (MemFS).
 
 ---
 
-## 2. Kubernetes (plan, after M5)
+## 2. Kubernetes (plan, after the replica in M5+)
 
 ### The picture
 
@@ -203,7 +204,7 @@ spec:
         resources: { requests: { storage: 10Gi } }
 ```
 
-Open points in this sketch, to settle in M4a or later:
+Open points in this sketch, to settle in M5+ or later:
 - `GOMEMLIMIT` from the limit is 100% of it; the real manifest should set
   about 90%.
 - `--node-name` and reading the role per node (below) are not designed yet.

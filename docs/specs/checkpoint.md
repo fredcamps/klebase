@@ -17,7 +17,7 @@ Not here:
   next step)
 - deleting old checkpoints and log segments (the step after)
 - the (lsn, time) samples of known issue 27: they come with the time index
-- the timeline: it comes with promote (M4a)
+- the timeline: it comes with promote (M5+)
 
 ## File
 

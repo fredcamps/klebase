@@ -722,7 +722,7 @@ plain, so it must stay on loopback or a trusted network, and the proxy can
 read every token and value.
 </details>
 
-### 65. Why does `pkg/client` redirect only to addresses it was configured with? (M4a, issue 28)
+### 65. Why does `pkg/client` redirect only to addresses it was configured with? (M5+, issue 28)
 <details><summary>Answer</summary>
 
 A replica answers a write with the primary's address. If the SDK followed
@@ -734,7 +734,7 @@ the BFF would become an SSRF relay.
 
 ## Replication and operations
 
-### 66. What data can be lost on failover, and why? (M4a)
+### 66. What data can be lost on failover, and why? (M5+)
 <details><summary>Answer</summary>
 
 Writes the old primary acknowledged but had not yet shipped. Replication is
@@ -743,7 +743,7 @@ replica's. Synchronous replication would remove that window at the cost of
 latency and of availability when the replica is down.
 </details>
 
-### 67. Why can a dead replica take down a primary, and how is that prevented? (M4a)
+### 67. Why can a dead replica take down a primary, and how is that prevented? (M5+)
 <details><summary>Answer</summary>
 
 If the primary kept WAL until every replica acknowledged it, a dead replica
@@ -752,7 +752,7 @@ replica that falls behind gets `OUT_OF_RANGE` and re-seeds from a
 checkpoint.
 </details>
 
-### 68. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M4a)
+### 68. The primary comes back with an empty disk. Why must the replica not re-seed from it? (M5+)
 <details><summary>Answer</summary>
 
 The empty primary bootstraps a new database. If the healthy replica
@@ -761,7 +761,7 @@ re-seeded automatically it would delete the only good copy. A random
 and waits for an operator's `--reseed` (known issue 23).
 </details>
 
-### 69. How does read-your-writes work across nodes? (M4a)
+### 69. How does read-your-writes work across nodes? (M5+)
 <details><summary>Answer</summary>
 
 A write returns a token (its LSN). The SDK sends `AT_LEAST(token)` with
@@ -791,7 +791,7 @@ normal startup recovery before it accepts writes, then starts a new timeline.
 
 ## Security
 
-### 72. How does the replica verify a session token it never issued? (M4b)
+### 72. How does the replica verify a session token it never issued? (M5+)
 <details><summary>Answer</summary>
 
 The token is `user_id ‖ token_epoch ‖ expiry ‖ HMAC`, signed with a key every

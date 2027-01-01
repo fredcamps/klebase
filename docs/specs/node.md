@@ -17,7 +17,7 @@ Not here:
 - deleting old checkpoints and log segments, and a checkpoint when the log is large
   (retention.md)
 - garbage collection, the time index and the catalog (M3 part 4)
-- a replica whose log starts after a checkpoint (M4a)
+- a replica whose log starts after a checkpoint (M5+)
 
 ## API (Go names are proposals)
 
@@ -96,7 +96,7 @@ Verification (broken versions, run by hand, not committed)
   segments. It still finds damage in them, and old ones are deleted (retention.md).
 - N-D2 (2027-01-01): refuse to start when the log ends before a checkpoint. Known issue 44
   proposed to continue after the checkpoint, but that leaves a hole in the log, so an
-  older checkpoint could not be used with it. M4a decides again for a re-seeded replica.
+  older checkpoint could not be used with it. M5+ decides again for a re-seeded replica.
 - N-D3 (2027-01-01): 5 minutes, a constant. Tests control the time with `testing/synctest`,
   so there is no clock parameter.
 

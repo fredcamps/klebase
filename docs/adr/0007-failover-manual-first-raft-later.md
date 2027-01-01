@@ -1,6 +1,6 @@
 # 7. Manual failover first, Raft later
 
-Status: manual promote accepted (M4a); Raft proposed (M7, optional). Nothing is built.
+Status: manual promote accepted (M5+); Raft proposed (M7, optional). Nothing is built.
 Recorded 2026-12-28.
 
 ## Context
@@ -37,4 +37,4 @@ Two-phase commit is not an alternative. It makes different data on different nod
 together; Raft keeps copies of the same data equal. Klebase would need it only for a Batch
 across shards, which are not built (ADR 5).
 
-See: ARCHITECTURE.md design decision 5, MILESTONES.md M4a and M7.
+See: ARCHITECTURE.md design decision 5, MILESTONES.md M5+ and M7.
