@@ -47,3 +47,24 @@ func TestHorizonSurvivesARestart(t *testing.T) {
 		}
 	})
 }
+
+// GC spec GC4: Open keeps 10 minutes of history.
+func TestOpenKeepsTenMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, err := open(sim.NewMemFS(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit(t, n, 1)
+		for _, step := range []struct {
+			wait    time.Duration
+			horizon uint64
+		}{{10*time.Minute + time.Second, 0}, {10 * time.Second, 1}} {
+			sleep(step.wait)
+			if got := n.Snapshot().GCHorizon(); got != step.horizon {
+				t.Errorf("horizon %d, want %d", got, step.horizon)
+			}
+		}
+		stop(t, n)
+	})
+}

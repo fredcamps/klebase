@@ -14,11 +14,14 @@ import (
 	"github.com/fredcamps/klebase/internal/wal"
 )
 
+// keep is how long these tests keep history.
+const keep = 10 * time.Minute
+
 // open opens a sequencer on fs with an empty database, and closes it at the end.
 func open(t *testing.T, fs sim.FS) (*sequencer.Sequencer, *mvcc.DB) {
 	t.Helper()
 	db := mvcc.New(btree.Empty())
-	s, err := sequencer.Open(fs, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, db)
+	s, err := sequencer.Open(fs, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

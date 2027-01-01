@@ -80,7 +80,7 @@ func TestOpenAfterACheckpoint(t *testing.T) {
 		writeLog(t, mem, 2, 1, 2)
 		db := checkpointAt(t, start)
 		clock := func() time.Time { return time.UnixMilli(1000) } // behind the log
-		s, err := sequencer.Open(mem, sim.NewSeededRand(1), clock, wal.MaxSegmentLen, db)
+		s, err := sequencer.Open(mem, sim.NewSeededRand(1), clock, wal.MaxSegmentLen, keep, db)
 		if err != nil {
 			t.Fatalf("checkpoint at %d: %v", start, err)
 		}
@@ -125,7 +125,7 @@ func TestOpenRefusesACheckpointThatDoesNotFit(t *testing.T) {
 			fsys := &openCount{FS: sim.NewMemFS(1)}
 			writeLog(t, fsys, tc.groups...)
 			for range 2 {
-				s, err := sequencer.Open(fsys, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, checkpointAt(t, tc.start))
+				s, err := sequencer.Open(fsys, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, checkpointAt(t, tc.start))
 				if !errors.Is(err, wal.ErrCorrupt) || s != nil {
 					t.Errorf("open = %v, %v; want wal.ErrCorrupt", s, err)
 				}

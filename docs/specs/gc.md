@@ -40,7 +40,8 @@ const OpSetHorizon OpType = 3 // Op gets a field Horizon uint64, 0 for the other
 func (d *DB) Collect(cur Cursor, limit int) (next Cursor, done bool, err error)
 ```
 
-`internal/sequencer` and `internal/node` get no new functions.
+`sequencer.Open` gets a parameter `keep`, how long history stays readable. `node.Open` always
+passes 10 minutes; tests can pass another time.
 
 ## Rules
 
@@ -55,7 +56,8 @@ Which versions go
 Moving the horizon
 - GC4. Every 10 seconds, the sequencer remembers the pair (LSN of the last client batch,
   now). The new horizon is the LSN of the newest pair that is at least 10 minutes old.
-- GC5. The age is measured with Go's monotonic clock, never with the clock on the wall. So
+- GC5. The age is measured with Go's monotonic clock (`time.Now`, not the `now` passed to
+  Open, which gives the commit time), never with the clock on the wall. So
   setting the clock cannot remove history. After a restart the first pair is (recovered
   LSN, now): history stays for 10 more minutes.
 - GC6. A SetHorizon group is written only if the horizon moves up. SetHorizon batches do

@@ -20,6 +20,9 @@ import (
 // checkpointEvery is the time between two checkpoints (spec N-D3).
 const checkpointEvery = 5 * time.Minute
 
+// keepHistory is how long every LSN stays readable (GC spec, GC4).
+const keepHistory = 10 * time.Minute
+
 // A log of maxSegments segments, 1 GiB, starts a checkpoint early. They are counted every
 // countEvery (retention spec, T8).
 const (
@@ -38,11 +41,13 @@ type Node struct {
 // skipped and reported to log, and so are checkpoints that cannot be written later. If the log file ends before a checkpoint, saved data is
 // missing, and Open returns wal.ErrCorrupt. The caller must Close the node.
 func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*Node, error) {
-	return open(fsys, rnd, empty, log, wal.MaxSegmentLen)
+	return open(fsys, rnd, empty, log, wal.MaxSegmentLen, keepHistory)
 }
 
-// open is Open with a segment size.
-func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, segmentLen int64) (*Node, error) {
+// open is Open with a segment size and the time to keep history.
+func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, segmentLen int64,
+	keep time.Duration,
+) (*Node, error) {
 	lsns, err := checkpoint.List(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
@@ -52,7 +57,7 @@ func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, se
 		return nil, fmt.Errorf("node: open: %w", err)
 	}
 	loaded := db.Snapshot().LSN()
-	seq, err := sequencer.Open(fsys, rnd, time.Now, segmentLen, db)
+	seq, err := sequencer.Open(fsys, rnd, time.Now, segmentLen, keep, db)
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
 	}

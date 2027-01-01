@@ -33,11 +33,16 @@ type Sequencer struct {
 	log     *wal.Log
 	db      *mvcc.DB
 	now     func() time.Time
+	keep    time.Duration // how long history stays readable (GC spec, GC4)
 	lastMs  int64         // the newest commit time in the log (spec S5)
+	failure error         // why run stopped with no client to tell; read it after done
 	in      chan request  // unbuffered: a batch is accepted when run receives it
 	closing chan struct{} // closed by Close
 	done    chan struct{} // closed when run has returned
 	close   func() error
+
+	lastClient uint64 // the LSN of the newest client batch, or the recovered LSN
+	marks      []mark // oldest first, never empty
 }
 
 // request is one batch and where its answer goes.
@@ -56,10 +61,12 @@ type result struct {
 // Open applies the groups in the log that db does not have yet, and starts the sequencer
 // (spec S1). db is empty or comes from a checkpoint. If the log ends before db, or db ends
 // inside a group, it returns wal.ErrCorrupt. New log segments hold at most segmentLen
-// bytes. The caller must Close the sequencer.
-func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, db *mvcc.DB) (*Sequencer, error) {
+// bytes. Every LSN stays readable for at least keep. The caller must Close the sequencer.
+func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, keep time.Duration,
+	db *mvcc.DB,
+) (*Sequencer, error) {
 	s := &Sequencer{
-		db: db, now: now,
+		db: db, now: now, keep: keep,
 		in: make(chan request), closing: make(chan struct{}), done: make(chan struct{}),
 	}
 	start := publishedLSN(db)
@@ -87,8 +94,10 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, db *m
 	s.close = sync.OnceValue(func() error {
 		close(s.closing)
 		<-s.done
-		return s.log.Close()
+		return errors.Join(s.failure, s.log.Close())
 	})
+	s.lastClient = s.log.NextLSN() - 1
+	s.marks = []mark{{s.lastClient, time.Now()}}
 	go s.run()
 	return s, nil
 }
@@ -153,6 +162,7 @@ func validate(b record.Batch) (size int, err error) {
 }
 
 // Close finishes the accepted batches, stops the sequencer and closes the log.
+// It also returns the error if the sequencer stopped while it moved the horizon.
 // Calling it again returns the same result.
 func (s *Sequencer) Close() error { return s.close() }
 
@@ -160,13 +170,28 @@ func (s *Sequencer) Close() error { return s.close() }
 // then unknown until a restart (spec S6).
 func (s *Sequencer) run() {
 	defer close(s.done)
+	tick := time.NewTicker(markEvery)
+	defer tick.Stop()
 	var held []request // accepted, but did not fit in the last group
 	for {
+		select { // first, so that busy clients cannot delay it
+		case <-tick.C:
+			if s.failure = s.moveHorizon(); s.failure != nil {
+				answer(held, 0, ErrStopped)
+				return
+			}
+		default:
+		}
 		group := held
 		if len(group) == 0 {
 			select {
 			case r := <-s.in:
 				group = []request{r}
+			case <-tick.C:
+				if s.failure = s.moveHorizon(); s.failure != nil {
+					return
+				}
+				continue
 			case <-s.closing:
 				return
 			}
@@ -188,6 +213,7 @@ func (s *Sequencer) run() {
 			answer(held, 0, ErrStopped)
 			return
 		}
+		s.lastClient = first + uint64(len(group)) - 1
 		answer(group, first, nil)
 	}
 }

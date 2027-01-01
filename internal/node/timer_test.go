@@ -13,13 +13,18 @@ import (
 	"github.com/fredcamps/klebase/internal/checkpoint"
 	"github.com/fredcamps/klebase/internal/node"
 	"github.com/fredcamps/klebase/internal/sim"
+	"github.com/fredcamps/klebase/internal/wal"
 )
+
+// forever keeps the horizon still, so only commits use LSNs.
+const forever = 1000 * time.Hour
 
 // start opens the database in mem and returns where it reports.
 func start(t *testing.T, mem sim.FS) (*node.Node, *bytes.Buffer) {
 	t.Helper()
 	var reports bytes.Buffer
-	n, err := node.Open(mem, sim.NewSeededRand(1), btree.Empty(), slog.New(slog.NewTextHandler(&reports, nil)))
+	log := slog.New(slog.NewTextHandler(&reports, nil))
+	n, err := node.OpenLimit(mem, sim.NewSeededRand(1), btree.Empty(), log, wal.MaxSegmentLen, forever)
 	if err != nil {
 		t.Fatal(err)
 	}

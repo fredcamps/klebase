@@ -149,7 +149,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		fsys.arm(0)
 		var reports bytes.Buffer
 		n, err := node.OpenLimit(fsys, sim.NewSeededRand(rng.Uint64()), btree.Empty(),
-			slog.New(slog.NewTextHandler(&reports, nil)), segmentLen)
+			slog.New(slog.NewTextHandler(&reports, nil)), segmentLen, forever)
 		if err != nil {
 			t.Errorf("open: %v", err)
 			return

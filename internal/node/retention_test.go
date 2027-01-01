@@ -22,7 +22,7 @@ import (
 func openSmall(fsys sim.FS) (*node.Node, *bytes.Buffer, error) {
 	var reports bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&reports, nil))
-	n, err := node.OpenLimit(fsys, sim.NewSeededRand(1), btree.Empty(), log, 2500)
+	n, err := node.OpenLimit(fsys, sim.NewSeededRand(1), btree.Empty(), log, 2500, forever)
 	return n, &reports, err
 }
 

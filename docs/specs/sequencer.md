@@ -10,7 +10,8 @@ Writes that wait during one fsync share the next one.
 ## API (Go names are proposals)
 
 ```go
-func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, db *mvcc.DB) (*Sequencer, error)
+func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, keep time.Duration,
+	db *mvcc.DB) (*Sequencer, error) // keep: how long history stays readable (gc.md)
 func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (lsn uint64, err error)
 func (s *Sequencer) Close() error
 ```
@@ -31,7 +32,8 @@ func (s *Sequencer) Close() error
 - S7. ctx cancels a Submit only before its batch is accepted. After that, Submit waits
   for the real answer.
 - S8. Close finishes the accepted batches, then closes the log. Later Submits get
-  ErrStopped.
+  ErrStopped. If the sequencer stopped while it moved the GC horizon, Close returns the
+  cause, because no client was waiting for it.
 - S9. Submit may run from many goroutines. Once it returns, the caller may reuse the
   batch's bytes.
 

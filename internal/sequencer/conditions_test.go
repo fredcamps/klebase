@@ -287,7 +287,7 @@ func TestFailedLookupStopsTheSequencer(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := mvcc.New(tree)
-	s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, db)
+	s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
 	if err != nil {
 		t.Fatal(err)
 	}
