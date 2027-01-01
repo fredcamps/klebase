@@ -5,7 +5,7 @@ Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", known issues 
 ## Goal
 
 Stores have names. They can be created, dropped and listed. A write to a store that does not
-exist is refused, and the data of a dropped store is removed in small steps.
+exist is refused, and a drop removes the data of its store.
 
 Not here:
 - the RPCs, and batches that name their store (M4a)
@@ -19,12 +19,22 @@ The catalog is store 1 of db 0, so the log, checkpoints and recovery already cov
 ```
 'n' name      → id u32     the store with this name
 's' id u32    → empty      this store exists; the version of this entry is its creation LSN
-'d' id u32    → empty      this store was dropped
 'c'           → id u32     the next free id; missing means 1
 ```
 
 Numbers are big-endian. An entry with any other key or value is `mvcc.ErrCorrupt`. A new kind
 of value gets a new first byte.
+
+## Log record
+
+A new op, type 4, removes everything in one store. It has no key and no value:
+
+```
+op = [ type u8 = 4 | db_id u32 | store_id u32 ]
+```
+
+It is never the only op of its batch: the catalog entry goes in the same batch. So the
+smallest group stays 33 bytes (`record.MinBodyLen`). In db 0 it is `ErrCorrupt`.
 
 ## API (Go names are proposals)
 
@@ -47,10 +57,15 @@ func Drop(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, err
 func (n *Node) CreateStore(ctx context.Context, name string) (id uint32, err error)
 func (n *Node) DropStore(ctx context.Context, name string) error
 
-// in internal/mvcc
-// RemoveStore removes up to limit entries of a store, all versions, and publishes the
-// result. done means that none is left. Only the writer goroutine may call it.
-func (d *DB) RemoveStore(db, store uint32, limit int) (done bool, err error)
+// in internal/engine: one more field in Mutation
+type Mutation struct {
+	Key, Value []byte
+	Delete     bool
+	End        []byte // with Delete: remove every key in [Key, End)
+}
+
+// in internal/record
+OpRemoveStore OpType = 4
 ```
 
 ## Rules
@@ -62,12 +77,12 @@ Names and ids
 Create and drop
 - CT3. Create is one batch: put `n`, `s` and `c`, if none of them changed since the snapshot
   where the name did not exist. An existing name is `ErrExists`.
-- CT4. Drop is one batch: delete `n` and `s`, and put `d`, if none of them changed. A missing
-  name is `ErrNotFound`.
+- CT4. Drop is one batch: delete `n` and `s`, and `RemoveStore`, if `n` and `s` did not change.
+  A missing name is `ErrNotFound`.
 - CT5. When a condition of CT3 or CT4 is false, the node reads again and retries. After
   `ErrUnknown` it does not retry: the batch may be saved.
-- CT6. `Node.Submit` refuses db 0 with `ErrInvalid`, in writes and in conditions. Only the
-  node itself writes the catalog.
+- CT6. `Node.Submit` refuses db 0, in writes and in conditions, and `RemoveStore`, with
+  `ErrInvalid`. Only the node itself writes the catalog and removes stores.
 
 Commit
 - CT7. The sequencer checks every store of db 1 in a batch, in its writes and conditions:
@@ -83,13 +98,15 @@ Reads
   snapshot. So a dropped store cannot be read, also not at an old LSN.
 
 Removing the data
-- CT10. After a drop is committed, the sequencer removes every entry of the store, also the
-  ones above the GC horizon. A snapshot that a reader already holds does not change.
-- CT11. One step removes 256 entries at most. Each round does one step at most: of a dropped
-  store if there is one, otherwise of GC. So a waiting batch waits for one step at most.
-- CT12. Removing is not logged. After a crash, the log or a checkpoint can bring entries
-  back. So `d` stays forever, and Open looks at every dropped store again.
-- CT13. An error in a step stops the sequencer, like GC (gc.md, GC12).
+- CT10. Apply removes every entry of the store in the same step as the rest of the batch: all
+  versions, also the ones above the GC horizon and the ones from earlier in the same group.
+  The ops of a group keep their order. A snapshot that a reader already holds does not change.
+- CT11. The tree removes a range by copying only the nodes on the paths to its two ends. The
+  rules for its shape stay the same (btree.md, T3 and T4).
+- CT12. The removal is in the log, so recovery repeats it at the same LSN. A checkpoint from
+  before the drop has the data, and the log after it has the drop.
+- CT13. A GC pass can be inside the store when it is dropped. It goes on with the next key,
+  and deleting a key that is gone does nothing (btree.md, T2).
 
 ## Acceptance criteria (one test each, written first)
 
@@ -101,28 +118,34 @@ Removing the data
 4. A write to an unknown and to a dropped store is `ErrNotFound`. In one group, a batch after
    the drop is refused and the one before it commits (CT7). Db 0 is refused (CT6).
 5. Read at L, drop, create again: a commit with UnmodifiedSince(L) is `ErrAborted` (CT8).
-6. After a drop, all entries of the store go, also newer than the horizon, and the stores
-   next to it do not change. An older snapshot still reads everything (CT10).
-7. During the removal of a large store, a waiting batch commits after one step at most
-   (CT11).
-8. A GC pass that is inside a store when it is dropped ends correctly (CT10, CT11).
-9. The crash loop of `internal/node`, now with creates and drops: no answered create or drop
-   is lost, no store shows data of another one, and after the removal a dropped store has no
-   entries.
+6. After a drop, no entry of the store is left, also newer than the horizon or from the same
+   group, and the stores next to it do not change. An older snapshot still reads everything
+   (CT10).
+7. Random trees and ranges, with nodes of 4 and of 64 entries, match a reference model, keep
+   their shape, and do not change older trees. Removing a store from a large tree copies only
+   the nodes on two paths (CT11).
+8. A GC pass that is inside a store when it is dropped ends correctly (CT13).
+9. The exact bytes of a RemoveStore. A RemoveStore that is alone in its batch, or in db 0, is
+   refused by the encoder and the decoder. The fuzz tests of the record also cover it.
+10. The crash loop of `internal/node`, now with creates and drops: no answered create or drop
+    is lost, no store shows data of another one, and after every recovery a dropped store has
+    no entries (CT12).
 
 Verification (broken versions, run by hand, not committed)
 - Checking stores only in the published snapshot: test 4 fails.
 - No creation LSN check: test 5 fails.
 - Removing only entries below the horizon: test 6 fails.
-- Not looking at dropped stores in Open: test 9 fails.
-- Using the id of a dropped store again: tests 1 and 9 fail.
+- A drop that only changes the catalog: tests 6 and 10 fail.
+- A range that ends one key too early, or too late: tests 6 and 7 fail.
+- Using the id of a dropped store again: test 1 fails.
 
 ## Decisions
 
 - CT-D1 (2027-01-01): the sequencer looks up the id in the catalog. A list in memory would be
   a second copy that can become wrong.
-- CT-D2 (2027-01-01): a clean-up of its own, not a part of the GC pass. It starts at once and
-  reads only the dropped store.
+- CT-D2 (2027-01-01): one cut in the log, in place of a clean-up in small steps. A prototype
+  removed 1,000,000 entries in 0.003 ms; steps of 256 entries took 434 ms. The clean-up would
+  also need a mark for every dropped store forever, because a restart can bring the data back.
 - CT-D3 (2027-01-01): a dropped store cannot be read at an old LSN (known issue 4).
 - CT-D4 (2027-01-01): a batch names its store, and the creation LSN finds a store that was
   created again (known issue 54). In M4a the server turns the name into an id, once per
@@ -130,7 +153,8 @@ Verification (broken versions, run by hand, not committed)
 
 ## Limits (documented, not bugs)
 
-- Every dropped store leaves one small entry forever, and costs one seek in Open.
-- Removing a store copies paths of the tree, so it is slower than cutting off a whole branch.
-- A drop cannot be undone: the clean-up starts at once. Restoring the database as of a time
+- A drop frees no memory while a reader holds an older snapshot.
+- In M6 the tree is on disk, and the pages of the store must be marked as free one by one.
+  That can be a background task; the cut itself stays one step.
+- A drop cannot be undone: the data goes in the same step. Restoring the database as of a time
   before the drop comes with the archive (M9).
