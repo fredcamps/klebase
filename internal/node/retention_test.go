@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -187,4 +188,66 @@ func TestFailedCleanUp(t *testing.T) {
 	if failed != 4 { // remove a checkpoint, remove two segments, syncdir
 		t.Errorf("a clean-up has %d steps, want 4", failed)
 	}
+}
+
+// Retention spec test 5 (T8): 16 segments start a checkpoint within 10 seconds, 15 do not,
+// and there is no second one without new commits.
+func TestEarlyCheckpoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := sim.NewMemFS(1)
+		n, reports := startSmall(t, mem)
+		work(t, n, 30) // 15 segments
+		sleep(time.Minute)
+		wantList(t, mem)
+		work(t, n, 1)
+		sleep(10 * time.Second)
+		wantList(t, mem, 31)
+		syncs := 0
+		mem.SetFaults(func(sim.Op, int) (int, error) { syncs++; return 0, nil })
+		sleep(time.Minute)
+		mem.SetFaults(nil)
+		if syncs != 0 {
+			t.Error("a checkpoint was written again without new commits")
+		}
+		work(t, n, 1)
+		sleep(10 * time.Second) // the second one frees the log
+		wantFiles(t, mem, []uint64{31, 32}, []uint64{31})
+		if reports.Len() > 0 {
+			t.Errorf("reports %q, want none", reports)
+		}
+		stop(t, n)
+	})
+}
+
+// failedList is a file system that cannot list its files while fail is true.
+type failedList struct {
+	sim.FS
+	fail atomic.Bool
+}
+
+func (f *failedList) List() ([]string, error) {
+	if f.fail.Load() {
+		return nil, sim.ErrInjected
+	}
+	return f.FS.List()
+}
+
+// A failed count is reported, and the next one works.
+func TestFailedCount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fsys := &failedList{FS: sim.NewMemFS(1)}
+		n, reports := startSmall(t, fsys)
+		work(t, n, 32)
+		fsys.fail.Store(true)
+		sleep(10 * time.Second)
+		if got := strings.Count(reports.String(), "counting log segments failed"); got != 1 {
+			t.Errorf("reports %q, want one", reports)
+		}
+		fsys.fail.Store(false)
+		sleep(10 * time.Second)
+		if s, err := fsys.List(); err != nil || !slices.Contains(s, ckptName(32)) {
+			t.Errorf("files %v, %v; want a checkpoint at 32", s, err)
+		}
+		stop(t, n)
+	})
 }

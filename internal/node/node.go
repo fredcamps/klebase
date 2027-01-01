@@ -20,6 +20,13 @@ import (
 // checkpointEvery is the time between two checkpoints (spec N-D3).
 const checkpointEvery = 5 * time.Minute
 
+// A log of maxSegments segments, 1 GiB, starts a checkpoint early. They are counted every
+// countEvery (retention spec, T8).
+const (
+	countEvery  = 10 * time.Second
+	maxSegments = 16
+)
+
 // Node is a running database. It is safe for concurrent use.
 type Node struct {
 	db    *mvcc.DB
@@ -85,19 +92,29 @@ func load(fsys sim.FS, lsns []uint64, empty engine.Snapshot, log *slog.Logger) (
 	return mvcc.New(empty), nil
 }
 
-// writeCheckpoints writes a checkpoint on every tick, until ctx is cancelled. It skips a
-// tick if nothing was committed since the checkpoint at last. A failed one is tried again
+// writeCheckpoints writes a checkpoint on every tick, or earlier if the log is large, until
+// ctx is cancelled. It skips it if nothing was committed since the checkpoint at last. A failed one is tried again
 // on the next tick: the log still has everything (spec N6). After a good one, it removes
 // the files that the one before does not need (retention spec, T1-T5).
 func (n *Node) writeCheckpoints(ctx context.Context, fsys sim.FS, last uint64, log *slog.Logger) {
 	saved := uint64(0) // the last checkpoint this process wrote; 0 is none
 	tick := time.NewTicker(checkpointEvery)
 	defer tick.Stop()
+	count := time.NewTicker(countEvery)
+	defer count.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-count.C:
+			segments, err := wal.Segments(fsys)
+			if err != nil {
+				log.Error("counting log segments failed", "err", err)
+			}
+			if segments < maxSegments {
+				continue
+			}
 		}
 		s := n.Snapshot()
 		if lsn := s.LSN(); lsn != last {
