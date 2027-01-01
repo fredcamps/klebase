@@ -94,6 +94,47 @@ func (n *node) remove(key []byte) *node {
 	}
 }
 
+// removeRange returns a copy of n without the keys in [start, end), or nil if nothing is
+// left in it. Only the nodes on the paths to start and to end are copied: every child
+// between them is dropped without looking inside.
+func (n *node) removeRange(start, end []byte) *node {
+	if n.children == nil {
+		i, _ := slices.BinarySearchFunc(n.keys, start, bytes.Compare)
+		j, _ := slices.BinarySearchFunc(n.keys, end, bytes.Compare)
+		if i >= j {
+			return n
+		}
+		if j-i == len(n.keys) {
+			return nil
+		}
+		return &node{
+			keys:   slices.Concat(n.keys[:i], n.keys[j:]),
+			values: slices.Concat(n.values[:i], n.values[j:]),
+		}
+	}
+	first, last := n.childIndex(start), n.childIndex(end)
+	next := &node{}
+	for i, child := range n.children {
+		if first < i && i < last {
+			continue
+		}
+		if i == first || i == last {
+			child = child.removeRange(start, end)
+		}
+		if child == nil {
+			continue
+		}
+		if len(next.children) > 0 {
+			next.keys = append(next.keys, n.keys[i-1]) // still the smallest key under child
+		}
+		next.children = append(next.children, child)
+	}
+	if len(next.children) == 0 {
+		return nil
+	}
+	return next
+}
+
 // split cuts n into two halves if it is over maxLen. The halves are copies, so
 // neither keeps the other's bytes in memory.
 func (n *node) split(maxLen int) (left, right *node, sep []byte) {

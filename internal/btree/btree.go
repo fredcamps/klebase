@@ -36,7 +36,11 @@ func (t tree) Seek(ctx context.Context, key []byte) engine.Iterator {
 func (t tree) Apply(muts []engine.Mutation) (engine.Snapshot, error) {
 	for _, m := range muts { // t is a copy: the caller's tree does not change
 		if m.Delete {
-			t.root = t.root.remove(m.Key)
+			if m.End != nil {
+				t.root = t.root.removeRange(m.Key, m.End)
+			} else {
+				t.root = t.root.remove(m.Key)
+			}
 			if t.root == nil {
 				t.root = &node{}
 			}

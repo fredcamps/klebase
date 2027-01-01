@@ -3,10 +3,11 @@ package engine
 import "context"
 
 // Mutation is one change to the map: it sets Key to Value, or removes Key when
-// Delete is true.
+// Delete is true. With End, a delete removes every key in [Key, End).
 type Mutation struct {
 	Key, Value []byte
 	Delete     bool
+	End        []byte
 }
 
 // Snapshot is a view of the map that never changes. Any number of goroutines

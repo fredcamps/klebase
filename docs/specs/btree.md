@@ -15,6 +15,7 @@ valid and need no locks. It knows nothing about versions, LSNs or stores.
 type Mutation struct {
 	Key, Value []byte
 	Delete     bool
+	End        []byte // with Delete: remove every key in [Key, End); added in M3
 }
 
 type Snapshot interface {
@@ -40,7 +41,8 @@ func Empty() engine.Snapshot
 - T1. Immutable: Apply never changes an existing node; every older snapshot still reads
   the same data.
 - T2. Apply runs the mutations in order, so the last one for a key wins. Put replaces a
-  value; deleting a missing key does nothing.
+  value; deleting a missing key does nothing. A delete with an End removes a whole
+  range and copies only the nodes on the paths to its two ends (catalog.md, CT11).
 - T3. Shape: a leaf holds at most 64 entries, an inner node at most 64 children, and all
   leaves have the same depth. A node over the limit splits into two halves.
 - T4. No empty nodes: a parent drops a child that becomes empty, and a root with one
