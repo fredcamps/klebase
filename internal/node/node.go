@@ -38,7 +38,8 @@ type Node struct {
 }
 
 // Open recovers the database in fsys into empty and starts it. Damaged checkpoints are
-// skipped and reported to log, and so are checkpoints that cannot be written later. If the log file ends before a checkpoint, saved data is
+// skipped and reported to log. So are, later, checkpoints that cannot be written, and a
+// failure that stops all writes. If the log file ends before a checkpoint, saved data is
 // missing, and Open returns wal.ErrCorrupt. The caller must Close the node.
 func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*Node, error) {
 	return open(fsys, rnd, empty, log, wal.MaxSegmentLen, keepHistory)
@@ -74,10 +75,19 @@ func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, se
 		defer close(done)
 		n.writeCheckpoints(ctx, fsys, loaded, log)
 	}()
+	reported := make(chan struct{})
+	go func() {
+		defer close(reported)
+		if err := seq.Wait(); err != nil {
+			log.Error("sequencer stopped, writes are refused until a restart", "err", err)
+		}
+	}()
 	n.close = sync.OnceValue(func() error {
 		cancel()
 		<-done
-		return seq.Close()
+		err := seq.Close()
+		<-reported
+		return err
 	})
 	return n, nil
 }

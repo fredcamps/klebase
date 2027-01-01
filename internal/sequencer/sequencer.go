@@ -36,6 +36,7 @@ type Sequencer struct {
 	keep    time.Duration // how long history stays readable (GC spec, GC4)
 	lastMs  int64         // the newest commit time in the log (spec S5)
 	failure error         // why run stopped with no client to tell; read it after done
+	cause   error         // why run stopped, nil after a Close; read it after done
 	in      chan request  // unbuffered: a batch is accepted when run receives it
 	closing chan struct{} // closed by Close
 	done    chan struct{} // closed when run has returned
@@ -103,7 +104,10 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, keep 
 	s.marks = []mark{{s.lastClient, time.Now()}}
 	// The log can bring removed versions back (GC spec, GC11).
 	s.collecting = db.Snapshot().GCHorizon() > 0
-	go s.run()
+	go func() {
+		defer close(s.done)
+		s.cause = s.run()
+	}()
 	return s, nil
 }
 
@@ -171,10 +175,17 @@ func validate(b record.Batch) (size int, err error) {
 // Calling it again returns the same result.
 func (s *Sequencer) Close() error { return s.close() }
 
-// run is the writer goroutine. It stops at the first failure: what the log holds is
-// then unknown until a restart (spec S6).
-func (s *Sequencer) run() {
-	defer close(s.done)
+// Wait blocks until the sequencer has stopped, and returns the failure that stopped it. It
+// returns nil if Close did.
+func (s *Sequencer) Wait() error {
+	<-s.done
+	return s.cause
+}
+
+// run is the writer goroutine. It returns what stopped it, nil for Close.
+// It stops at the first failure: what the log holds is then unknown until a restart
+// (spec S6).
+func (s *Sequencer) run() error {
 	tick := time.NewTicker(markEvery)
 	defer tick.Stop()
 	var held []request // accepted, but did not fit in the last group
@@ -190,7 +201,7 @@ func (s *Sequencer) run() {
 		}
 		if s.failure != nil {
 			answer(held, 0, ErrStopped)
-			return
+			return s.failure
 		}
 		group := held
 		if len(group) == 0 && s.collecting {
@@ -198,7 +209,7 @@ func (s *Sequencer) run() {
 			case r := <-s.in:
 				group = []request{r}
 			case <-s.closing:
-				return
+				return nil
 			default:
 				continue // nobody waits: the next step
 			}
@@ -209,11 +220,11 @@ func (s *Sequencer) run() {
 				group = []request{r}
 			case <-tick.C:
 				if s.failure = s.moveHorizon(); s.failure != nil {
-					return
+					return s.failure
 				}
 				continue
 			case <-s.closing:
-				return
+				return nil
 			}
 		}
 		group, held = s.gather(group)
@@ -222,7 +233,7 @@ func (s *Sequencer) run() {
 			err = fmt.Errorf("%w: %w", ErrStopped, err)
 			answer(group, 0, err)
 			answer(held, 0, err)
-			return
+			return err
 		}
 		if len(group) == 0 {
 			continue
@@ -231,7 +242,7 @@ func (s *Sequencer) run() {
 		if err != nil {
 			answer(group, 0, err)
 			answer(held, 0, ErrStopped)
-			return
+			return err
 		}
 		s.lastClient = first + uint64(len(group)) - 1
 		answer(group, first, nil)

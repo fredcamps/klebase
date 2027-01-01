@@ -199,6 +199,10 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 				history = append(history, b)
 			case errors.Is(err, sequencer.ErrUnknown) && fsys.failed:
 				unknown = []record.Batch{b}
+				synctest.Wait()
+				if got := reports.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "sequencer stopped") {
+					t.Errorf("reports %q, want that the sequencer stopped", got)
+				}
 			case errors.Is(err, sequencer.ErrStopped) && unknown != nil:
 			default:
 				t.Errorf("submit = %d, %v after LSN %d", lsn, err, len(history))

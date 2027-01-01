@@ -33,7 +33,8 @@ func (s *Sequencer) Close() error
   for the real answer.
 - S8. Close finishes the accepted batches, then closes the log. Later Submits get
   ErrStopped. If the sequencer stopped because of GC (gc.md), Close returns the
-  cause, because no client was waiting for it.
+  cause, because no client was waiting for it. Wait returns the cause of any failure as
+  soon as the sequencer has stopped, and nil after Close.
 - S9. Submit may run from many goroutines. Once it returns, the caller may reuse the
   batch's bytes.
 

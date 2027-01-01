@@ -58,6 +58,11 @@ Close
   sequencer. It writes no last checkpoint. A second Close returns the same result.
 - N8. When Open fails, no goroutine and no file stays open.
 
+Failures
+- N9. If the sequencer stops because of a failure (sequencer.md S6, gc.md GC12), it is
+  reported once, with the cause, when it happens. Reads continue; writes need a restart. A
+  normal Close reports nothing.
+
 ## Changes in internal/sequencer
 
 - `Open` accepts a database at any LSN, not only an empty one, and follows N3.
@@ -82,6 +87,8 @@ Close
 9. Crash loop over `KLEBASE_SEEDS` seeds: random commits, ticks, faults, crashes, and
    flipped bits in the newest checkpoint. No answered batch is lost, and every LSN reads
    as in the model.
+10. A failed Sync of a commit, and one of a new horizon, are each reported once before
+   Close, with the cause. Later batches get `ErrStopped`, and reads still work (N9).
 
 Verification (broken versions, run by hand, not committed)
 - Applying no group after the checkpoint: tests 1 and 9 fail.
@@ -89,6 +96,7 @@ Verification (broken versions, run by hand, not committed)
 - Stopping at a damaged checkpoint: tests 3 and 9 fail.
 - Treating every read error as damage: test 4 fails.
 - No N4 check: test 5 fails.
+- Reporting only GC failures, or only commit failures: test 10 fails.
 
 ## Decisions
 
