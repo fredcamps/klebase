@@ -107,7 +107,8 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			}
 		}
 
-		if rng.IntN(2) == 0 && mem.Restart() == nil {
+		if rng.IntN(2) == 0 {
+			mem.Restart()
 			stats["restart"]++
 		} else {
 			mem.PowerLoss()

@@ -2,6 +2,7 @@ package sim
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -126,6 +127,22 @@ func (f *osFile) ReadAt(p []byte, off int64) (int, error) {
 // Sync makes the file's bytes and size durable.
 func (f *osFile) Sync() error {
 	return f.f.Sync()
+}
+
+// Rewrite writes the file's bytes again in place (see File). It opens the file a
+// second time, because Go refuses WriteAt in append mode, so the name must still
+// refer to this file.
+func (f *osFile) Rewrite() error {
+	size, err := f.Size()
+	if err != nil {
+		return err
+	}
+	w, err := os.OpenFile(f.f.Name(), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(io.NewOffsetWriter(w, 0), io.NewSectionReader(f.f, 0, size))
+	return errors.Join(err, w.Close())
 }
 
 // Size returns the file size as reads see it.

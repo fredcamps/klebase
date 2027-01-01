@@ -15,6 +15,11 @@ type File interface {
 	// readable but are not durable; the caller must treat its log as poisoned.
 	Sync() error
 
+	// Rewrite writes the file's bytes again in place, so that the next Sync saves
+	// them even if an earlier one failed: the OS may have marked them clean. It
+	// changes neither content nor size.
+	Rewrite() error
+
 	// Size returns the file size as reads see it, synced or not.
 	Size() (int64, error)
 

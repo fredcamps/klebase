@@ -355,12 +355,12 @@ Deliverables
       (zero ids, alone in its batch); `mvcc.Apply` publishes its horizon and errors on one
       that goes backwards or exceeds its batch's LSN
 - [ ] Reads below a snapshot's `gc_horizon` return `OUT_OF_RANGE`
-- [ ] MemFS failed-fsync model: after a failed Sync the written bytes stay readable but are
+- [x] MemFS failed-fsync model: after a failed Sync the written bytes stay readable but are
       no longer dirty (a later Sync persists nothing; a rewrite makes them dirty again;
       rewriting a synced byte with the same value leaves it synced); after a crash they
       survive as any subset of their pages, like unsynced bytes (the drive may have
       written some before the error)
-- [ ] Recovery rewrites (header included) and Syncs the last segment before the first
+- [x] Recovery rewrites (header included) and Syncs the last segment before the first
       append (fsyncgate, known issue 22); test: after a failed Sync and a restart without
       a crash, later acknowledged frames survive a crash; removing the rewrite fails it
       (the failed frame spans a full 4 KiB page of its own, and the test crash drops it)

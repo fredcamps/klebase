@@ -21,7 +21,7 @@ const (
 const (
 	endKill       = iota // the process dies between Appends
 	endTornWrite         // a write stores a random prefix of its frame, then a crash
-	endFailedSync        // a Sync fails, poisoning the log, then a power loss
+	endFailedSync        // a Sync fails, poisoning the log, then a crash
 	numRoundEnds
 )
 
@@ -80,20 +80,12 @@ func encodeGroups(t *testing.T, groups []record.Group) []byte {
 	return out
 }
 
-// crash ends the process: a restart (kill -9) or a power loss, chosen by rng. A
-// restart after a failed Sync is refused by MemFS (sim R9), so it becomes a power
-// loss.
-func crash(t *testing.T, mem *sim.MemFS, rng *rand.Rand, stats *crashStats) {
-	t.Helper()
+// crash ends the process: a restart (kill -9) or a power loss, chosen by rng.
+func crash(mem *sim.MemFS, rng *rand.Rand, stats *crashStats) {
 	if rng.IntN(2) == 0 {
-		err := mem.Restart()
-		if err == nil {
-			stats.restarts++
-			return
-		}
-		if !errors.Is(err, sim.ErrRestartAfterFailedSync) {
-			t.Fatalf("restart: %v", err)
-		}
+		mem.Restart()
+		stats.restarts++
+		return
 	}
 	mem.PowerLoss()
 	stats.powerLosses++
@@ -150,7 +142,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []
 				t.Fatalf("seed %d round %d: open: %v (want success or an injected error)", seed, round, err)
 			}
 			stats.openErrors++
-			crash(t, mem, rng, stats)
+			crash(mem, rng, stats)
 			continue
 		}
 
@@ -216,7 +208,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats *crashStats) (*sim.MemFS, []
 			break
 		}
 		mem.SetFaults(nil)
-		crash(t, mem, rng, stats) // never Close: the process dies
+		crash(mem, rng, stats) // never Close: the process dies
 	}
 	return mem, acked
 }

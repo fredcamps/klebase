@@ -621,9 +621,7 @@ func TestMemFSRestartKeepsUnsyncedStateReadableButNotDurable(t *testing.T) {
 		}
 		writeAll(t, g, []byte("abc"))
 
-		if err := fs.Restart(); err != nil {
-			t.Fatalf("seed %d: restart: %v", seed, err)
-		}
+		fs.Restart()
 
 		if _, err := f.Size(); !errors.Is(err, sim.ErrCrashed) {
 			t.Fatalf("seed %d: old handle after restart: err = %v, want ErrCrashed", seed, err)
@@ -656,8 +654,8 @@ func TestMemFSRestartKeepsUnsyncedStateReadableButNotDurable(t *testing.T) {
 }
 
 // Spec test 8 (R9, R11): a failed Sync returns the error and leaves the durable image
-// unchanged: the bytes stay readable, a restart is refused until the next power loss,
-// and a power loss can still lose them.
+// unchanged: the bytes stay readable, also after a restart, and a power loss can
+// still lose them.
 func TestMemFSFailedSyncLeavesDurableImage(t *testing.T) {
 	const page = 4096
 	data := pattern(2 * page)
@@ -682,9 +680,10 @@ func TestMemFSFailedSyncLeavesDurableImage(t *testing.T) {
 			t.Fatalf("seed %d: after a failed sync got %d bytes, want all %d readable",
 				seed, len(got), len(data))
 		}
-		if err := fs.Restart(); !errors.Is(err, sim.ErrRestartAfterFailedSync) {
-			t.Fatalf("seed %d: restart after failed sync: err = %v, want "+
-				"ErrRestartAfterFailedSync", seed, err)
+		fs.Restart()
+		if got := readAll(t, fs, "wal"); !bytes.Equal(got, data) {
+			t.Fatalf("seed %d: after a restart got %d bytes, want all %d readable",
+				seed, len(got), len(data))
 		}
 
 		fs.PowerLoss()
@@ -695,9 +694,6 @@ func TestMemFSFailedSyncLeavesDurableImage(t *testing.T) {
 		}
 		if len(got) < len(data) {
 			lost++
-		}
-		if err := fs.Restart(); err != nil {
-			t.Fatalf("seed %d: restart after power loss: %v", seed, err)
 		}
 	}
 
@@ -799,9 +795,7 @@ func replayScenario(t *testing.T, seed uint64) map[string]string {
 	writeAll(t, z2, data[page:2*page])
 
 	fs.PowerLoss()
-	if err := fs.Restart(); err != nil {
-		t.Fatalf("seed %d: restart: %v", seed, err)
-	}
+	fs.Restart()
 	if w2, err := fs.Open("wal"); err == nil {
 		writeAll(t, w2, data[:page])
 	}

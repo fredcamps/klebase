@@ -208,9 +208,7 @@ func TestRecoverySyncsBeforeReturning(t *testing.T) {
 		if err := errors.Join(writeFull(f, appendFrame(nil, id, body)), f.Close()); err != nil {
 			t.Fatalf("write unsynced frame: %v", err)
 		}
-		if err := fs.Restart(); err != nil {
-			t.Fatalf("restart: %v", err)
-		}
+		fs.Restart()
 
 		replayed, l, err := openReplay(fs)
 		if err != nil || len(replayed) != 3 {

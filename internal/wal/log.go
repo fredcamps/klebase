@@ -98,7 +98,8 @@ var errHeaderOnly = errors.New("wal: header-only segment")
 
 // recoverSegment reads f whole and applies the recovery rules in order: header
 // (R3), frames and the resync scan (R4, R5), the header-only rule (R6), the name
-// check (R7), then a Sync (R8), so nothing is replayed that is not durable.
+// check (R7), then a Rewrite and a Sync (R8), so nothing is replayed that is not
+// durable.
 func recoverSegment(f sim.File, name string) (*Log, []record.Group, error) {
 	buf, err := readAll(f)
 	if err != nil {
@@ -145,6 +146,9 @@ func recoverSegment(f sim.File, name string) (*Log, []record.Group, error) {
 	if timeline, firstLSN, _ := parseSegmentName(name); timeline != h.timeline || firstLSN != h.firstLSN {
 		return nil, nil, fmt.Errorf("name says timeline %d first_lsn %d, header says %d %d: %w",
 			timeline, firstLSN, h.timeline, h.firstLSN, ErrCorrupt)
+	}
+	if err := f.Rewrite(); err != nil { // a Sync alone may skip bytes an earlier one lost
+		return nil, nil, fmt.Errorf("rewrite: %w", err)
 	}
 	if err := f.Sync(); err != nil {
 		return nil, nil, fmt.Errorf("sync: %w", err)

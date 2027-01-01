@@ -29,14 +29,21 @@ type MemFS struct {
 	gen        uint64              // crash generation; an older handle is dead
 	rng        *rand.Rand          // every crash choice; seeded, so a run replays (R14)
 	faults     FaultHook           // asked before every Write and Sync; nil: no faults
-	syncFailed bool                // a Sync failed since the last power loss (R9)
 }
 
 // memFile is the state of one file, which outlives handles and crashes.
 type memFile struct {
-	data    []byte // what reads see; len(data) is the written size W
-	durable []byte // the disk image D at the last successful Sync; S = len(durable)
-	low     int    // the low size L: the smallest len(data) since the last Sync
+	data    []byte       // what reads see; len(data) is the written size W
+	durable []byte       // the disk image D at the last successful Sync; S = len(durable)
+	low     int          // the low size L: the smallest len(data) since the last Sync
+	holes   map[int]hole // by page: bytes a failed Sync did not save (R18)
+}
+
+// hole is a page that a failed Sync left unsaved: durable lacks its bytes from offset
+// from on, even after a later Sync succeeds.
+type hole struct {
+	from  int
+	stale bool // the OS calls the page clean, so a Sync skips it (R19)
 }
 
 // memHandle is an open File. It belongs to the "process" that opened it: after a
@@ -152,23 +159,18 @@ func (m *MemFS) PowerLoss() {
 	}
 	m.files = after
 	m.durableDir = maps.Clone(after)
-	m.syncFailed = false
 }
 
 // Restart simulates the process being killed (kill -9) while the machine keeps
 // running: every open handle dies, but the page cache survives, so every written
 // byte and every unsynced Create or Remove stays visible. Nothing becomes durable: a
 // later PowerLoss loses the same things it would have lost without the restart
-// (spec R8). It draws no random numbers. After a failed Sync it changes nothing and
-// returns ErrRestartAfterFailedSync until the next PowerLoss (R9).
-func (m *MemFS) Restart() error {
+// (spec R8), and pages that a failed Sync left stale stay stale (R9). It draws no
+// random numbers.
+func (m *MemFS) Restart() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.syncFailed {
-		return ErrRestartAfterFailedSync
-	}
 	m.gen++
-	return nil
 }
 
 // FlipBit simulates a disk that changes one bit by itself: it flips bit bit%8 (0 is
@@ -239,15 +241,22 @@ func (m *MemFS) entryAfterCrash(cur, old *memFile) *memFile {
 // as the model did before Truncate existed.
 func (f *memFile) loseUnsynced(rng *rand.Rand) {
 	s, w := len(f.durable), len(f.data)
-	if f.low == s && w == s {
+	if f.low == s && w == s && len(f.holes) == 0 {
 		return // unchanged since the last Sync: data equals durable
 	}
 	p := min(f.low, s)
 	size := f.low + rng.IntN(max(w, s)-f.low+1)
 	out := make([]byte, size) // a new buffer, so bytes past D are truly zero
 	copy(out, f.data[:p])
-	for start := p - p%pageSize; start < size; start += pageSize {
+	for start := 0; start < size; start += pageSize {
 		lo, hi := max(start, p), min(start+pageSize, size)
+		if h, ok := f.holes[start/pageSize]; ok {
+			lo = min(lo, h.from)
+		}
+		if lo >= hi {
+			continue // the whole page is durable
+		}
+		clear(out[lo:hi])
 		switch rng.IntN(3) {
 		case 0: // the new bytes reached the disk
 			f.newBytes(out, lo, hi)
@@ -260,6 +269,49 @@ func (f *memFile) loseUnsynced(rng *rand.Rand) {
 	f.data = out
 	f.durable = slices.Clone(out)
 	f.low = size
+	f.holes = nil
+}
+
+// failSync makes every page with unsaved bytes stale (R18).
+func (f *memFile) failSync() {
+	if f.holes == nil {
+		f.holes = make(map[int]hole)
+	}
+	p := min(f.low, len(f.durable))
+	for start := p - p%pageSize; start < len(f.data); start += pageSize {
+		if _, ok := f.holes[start/pageSize]; !ok {
+			f.holes[start/pageSize] = hole{from: max(start, p)}
+		}
+	}
+	for page, h := range f.holes {
+		f.holes[page] = hole{h.from, true}
+	}
+}
+
+// sync makes data durable, except the stale pages: the disk keeps what it had there,
+// zeros past its old end (R19).
+func (f *memFile) sync() {
+	old := f.durable
+	f.durable = slices.Clone(f.data)
+	f.low = len(f.data)
+	for page, h := range f.holes {
+		if !h.stale {
+			delete(f.holes, page)
+			continue
+		}
+		hi := min((page+1)*pageSize, len(f.durable))
+		clear(f.durable[h.from:hi])
+		fill(f.durable, old, h.from, hi)
+	}
+}
+
+// dirty makes the pages from page on normal again: the next Sync saves them (R20).
+func (f *memFile) dirty(page int) {
+	for p, h := range f.holes {
+		if p >= page {
+			f.holes[p] = hole{h.from, false}
+		}
+	}
 }
 
 // tearSectors garbles out[lo:hi] sector by sector: each sector holds its new bytes,
@@ -337,11 +389,32 @@ func (h *memHandle) Write(p []byte) (int, error) {
 	}
 	if keep, err := h.fs.fault(OpWrite, len(p)); err != nil {
 		keep = min(max(keep, 0), len(p))
+		if keep > 0 {
+			h.f.dirty(len(h.f.data) / pageSize)
+		}
 		h.f.data = append(h.f.data, p[:keep]...)
 		return keep, &fs.PathError{Op: "write", Path: h.name, Err: err}
 	}
+	if len(p) > 0 {
+		h.f.dirty(len(h.f.data) / pageSize)
+	}
 	h.f.data = append(h.f.data, p...)
 	return len(p), nil
+}
+
+// Rewrite writes the file's bytes again in place, so the next Sync saves the pages
+// that an earlier failed Sync left stale (spec R20). The fault hook sees one Write.
+func (h *memHandle) Rewrite() error {
+	h.fs.mu.Lock()
+	defer h.fs.mu.Unlock()
+	if err := h.check("rewrite"); err != nil {
+		return err
+	}
+	if _, err := h.fs.fault(OpWrite, len(h.f.data)); err != nil {
+		return &fs.PathError{Op: "rewrite", Path: h.name, Err: err}
+	}
+	h.f.dirty(0)
+	return nil
 }
 
 // ReadAt reads len(p) bytes at offset off. Following io.ReaderAt, it returns
@@ -365,9 +438,10 @@ func (h *memHandle) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-// Sync makes the file as reads see it durable, Truncates included: the durable
-// image becomes a copy of the current bytes. An injected fault returns the error
-// and leaves the durable image unchanged; the bytes stay readable (spec R11).
+// Sync makes the file as reads see it durable, Truncates included, except pages that
+// an earlier failed Sync left stale (spec R19). An injected fault returns the error
+// and leaves the durable image unchanged; the bytes stay readable, but their pages
+// become stale (R11, R18).
 func (h *memHandle) Sync() error {
 	h.fs.mu.Lock()
 	defer h.fs.mu.Unlock()
@@ -375,11 +449,10 @@ func (h *memHandle) Sync() error {
 		return err
 	}
 	if _, err := h.fs.fault(OpSync, 0); err != nil {
-		h.fs.syncFailed = true
+		h.f.failSync()
 		return &fs.PathError{Op: "sync", Path: h.name, Err: err}
 	}
-	h.f.durable = slices.Clone(h.f.data)
-	h.f.low = len(h.f.data)
+	h.f.sync()
 	return nil
 }
 
@@ -396,6 +469,7 @@ func (h *memHandle) Truncate(size int64) error {
 	}
 	h.f.data = h.f.data[:size]
 	h.f.low = min(h.f.low, int(size))
+	maps.DeleteFunc(h.f.holes, func(_ int, o hole) bool { return o.from >= int(size) })
 	return nil
 }
 

@@ -23,11 +23,6 @@ type FaultHook func(op Op, n int) (keep int, err error)
 // fault from a real one with errors.Is.
 var ErrInjected = errors.New("sim: injected fault")
 
-// ErrRestartAfterFailedSync is returned by MemFS.Restart after a Sync has failed
-// since the last power loss: M1 does not model the clean-but-not-durable pages a
-// failed fsync leaves, so only a power loss may follow (spec R9).
-var ErrRestartAfterFailedSync = errors.New("sim: restart after a failed sync")
-
 // FailNth returns a hook that fails the nth call of op (1-based, counted from when
 // the hook is installed) with ErrInjected and keep = 0, and lets every other call,
 // of any op, run.

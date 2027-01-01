@@ -59,4 +59,3 @@ func (s *Sequencer) Close() error
 
 - No conditions, stores, GC or checkpoints yet (M3 parts 2 to 4).
 - A disk that hangs also holds every accepted Submit.
-- Known issue 22 is still open.
