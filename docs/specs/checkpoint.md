@@ -1,6 +1,6 @@
 # Spec: internal/checkpoint, the checkpoint file (M3)
 
-Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: done (2027-01-01) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tier 4, known issues 7 and 45
 
 ## Goal
