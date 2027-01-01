@@ -18,9 +18,8 @@ In M1:
   Sync, then replay
 - one segment only; the crash loop over `KLEBASE_SEEDS` seeds
 
-Not here: rotation, the 64 MiB cap and the in-place rewrite after a failed fsync
-(M3, known issue 22); SetHorizon (M3); retention and checkpoints (M3); group commit
-and LSN assignment (`internal/sequencer`, M2); preallocation (never).
+Not here: rotation and the 64 MiB cap (M3); SetHorizon (M3); retention and checkpoints
+(M3); group commit and LSN assignment (`internal/sequencer`, M3); preallocation (never).
 
 Needs from `internal/sim` (each a small spec change to `docs/specs/sim-memfs.md`, test
 first, in the step that uses it):
@@ -132,9 +131,11 @@ Recovery, in this order
   first_lsn = last recovered LSN + 1 (M1: always 1, timeline 1).
 - R7. Name check, after R6: a segment whose name (timeline, first_lsn) disagrees with
   its header is `ErrCorrupt`.
-- R8. Sync the segment before returning, truncated or not: a killed process leaves
-  unsynced bytes readable, so recovery must make what it read durable before
-  anything depends on it. A failed Sync returns the I/O error and replays nothing.
+- R8. Rewrite the segment, then Sync it, before returning, truncated or not. A killed
+  process leaves unsynced bytes readable, and after a failed fsync the OS may call them
+  clean, so a Sync alone would save nothing (known issue 22). Recovery cannot know if a
+  Sync failed before, so it does this at every start. A failure returns the I/O error
+  and replays nothing.
 - R9. Only after R8: call `replay` for each recovered group in LSN order; a replay
   error is returned as is. On any error `Open` closes the file and replays nothing
   after the error.
@@ -189,8 +190,8 @@ Step 4, recovery (MemFS)
 
 Step 5, the crash loop (MemFS, `KLEBASE_SEEDS` seeds, 200 when unset)
 20. Per seed: random groups, random faults (failed or short write, failed Sync) and
-    a crash (power loss, or a restart when no Sync has failed since the last power
-    loss) at a random operation; recover and compare with a reference model.
+    a crash (power loss or restart) at a random operation; recover and compare with a
+    reference model.
     Recovery never returns `ErrCorrupt` (no bit flips in the loop); it returns the
     acknowledged groups plus at most one unacknowledged group, byte for byte, or an
     injected I/O error, after which the loop crashes and recovers again. After each
@@ -210,10 +211,17 @@ Step 6, bit flips after crashes (M2, MemFS, `KLEBASE_SEEDS` seeds)
     every place is hit at least once. A seed that leaves no segment, or one no longer
     than its header, is skipped: test 17 covers it.
 
+Step 7, a restart after a failed Sync (M3, known issue 22)
+22. The Sync of a group that fills more than one page fails; the process restarts, and
+    recovery returns the group; the next group is acknowledged; then power loss. Over
+    many seeds, recovery returns every group. The crash loop (test 20) also restarts
+    after a failed Sync.
+
 Verification (mutation checks, run by hand, not committed)
 - Removing the Sync in `Append` makes test 20 fail.
 - Removing the Sync in recovery (R8) makes test 20 fail.
 - Removing the resync scan (R5) makes test 21 fail.
+- Removing the Rewrite in recovery (R8) makes tests 20 and 22 fail.
 
 ## Decisions
 
@@ -230,3 +238,5 @@ Verification (mutation checks, run by hand, not committed)
   tests rewrite a segment through the FS API, and the crash loop has none.
 - W7 (decided 2026-12-31): bit flips get their own test (21), so test 20 keeps its
   promise that recovery never returns `ErrCorrupt` without a flip.
+- W8 (decided 2027-01-01): recovery rewrites the segment at every start, with no marker
+  file: the disk that just failed would have to save the marker.

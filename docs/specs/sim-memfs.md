@@ -1,6 +1,6 @@
 # Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
-Status: done (2026-12-27; R13 on 2026-12-31, M2) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
+Status: done (2026-12-27; R13 on 2026-12-31, M2), R9 and R18-R20 in progress (M3) · Milestone: M1 · Source: docs/MILESTONES.md "M1" deliverables 1 and 3,
 docs/ARCHITECTURE.md Tier 5
 
 ## Goal
@@ -18,7 +18,7 @@ In M1:
 - `MemFS` (simulated, fault-injecting) and a seeded source (simulated)
 
 Not in M1: `Clock`, `Net`, the scheduler, `sim.Runtime` (M2 onwards); the
-clean-but-readable page model after a failed Sync (M3, known issue 22); full disk;
+clean-but-readable page model after a failed Sync (added in M3, R18-R20); full disk;
 the OSFS behaviour suite (deferred, K4).
 
 ## Terms
@@ -33,6 +33,8 @@ the OSFS behaviour suite (deferred, K4).
 - Page: an aligned 4 KiB range of a file. Page p covers `[p·4096, (p+1)·4096)`.
 - Shared page: the page holding byte P−1 when P is not a multiple of 4096.
 - Sector: an aligned 512-byte range inside a page.
+- Stale page: a page that reads show as written, but that the OS marked clean after a
+  failed Sync although the disk may not have it (fsyncgate).
 - Power loss: the simulated machine loses power; unsynced state may be lost.
 - Process restart: the simulated process is killed (kill -9); the "kernel" survives.
 
@@ -60,7 +62,11 @@ FS
 
 File
 - Write (append at the current end), ReadAt, Truncate (shrink only), Size, Sync,
-  Close.
+  Rewrite, Close.
+- `Rewrite()` (M3) writes the file's current bytes again in the same place, so the next
+  Sync really saves them, also after an earlier Sync failed. Content and size do not
+  change, and nothing is durable until Sync. OSFS does it through a second handle
+  without `O_APPEND`, because Go refuses `WriteAt` on a file opened with it.
 - Sync on OSFS: `F_FULLFSYNC` on macOS, `fsync` on Linux; never `fdatasync`.
   `(*os.File).Sync` already does this (Go falls back to `fsync` only where
   `F_FULLFSYNC` is unsupported, such as SMB mounts), so OSFS needs no syscalls of
@@ -111,9 +117,16 @@ Power loss
 Process restart
 - R8. Every written byte stays readable (W unchanged), but is still not durable: a
   later power loss applies R1-R7 with the same S.
-- R9. A restart is allowed only when no Sync has failed since the last power loss;
-  otherwise `Restart` returns `ErrRestartAfterFailedSync`. M1 does not model the
-  clean-but-not-durable pages a failed fsync leaves (M3, known issue 22).
+- R9. A restart is always allowed. After a failed Sync it keeps the stale pages (R18),
+  so the next process reads bytes the disk may not have. (Until M3 it was refused.)
+
+Stale pages (M3, known issue 22)
+- R18. A failed Sync makes every page with unsynced bytes stale. Reads do not change.
+- R19. A later successful Sync saves every page except the stale ones, which stay stale.
+  At a power loss, the bytes of a stale page that were never saved follow R2 and R3.
+- R20. A Write into a stale page, or a Rewrite of the file, makes the page normal again:
+  unsynced until the next successful Sync. A Rewrite never puts durable bytes at risk:
+  the same bytes go to the same place.
 
 Crash API (D1)
 - R15. `MemFS.PowerLoss()` and `MemFS.Restart()` are methods on MemFS, not on `FS`,
@@ -129,6 +142,7 @@ Faults (D2: a callback)
   the operation run. The hook runs with MemFS locked and must not call MemFS.
 - `ErrInjected` marks an injected fault; `FailNth(op, n)` returns a hook that fails
   the nth call of op (1-based, counted from install) with `ErrInjected`.
+- The hook sees a Rewrite as one `OpWrite` of W bytes. If it fails, no page changes.
 - R10. A write can fail or be short: with a non-nil error it stores only the first
   keep bytes of p (clamped to [0, len(p)]) and returns (keep, err).
 - R11. A Sync can fail: it returns the error, and D and L stay unchanged; the bytes
@@ -164,8 +178,8 @@ Faults (D2: a callback)
    no mixed one.
 7. Restart: after a restart all W bytes read back; a power loss after it still obeys
    R1-R4 with the old S (R8).
-8. Failed Sync: an injected failure returns an error and S stays; a restart is not
-   offered afterwards (R9, R11).
+8. Failed Sync: an injected failure returns an error and S stays (R11). After a
+   restart the bytes are still readable (R9).
 9. Short write: an injected short write returns an error and writes at most the
    reported bytes (R10).
 10. Replay: two runs with the same seed and operations give identical bytes after
@@ -192,6 +206,12 @@ Faults (D2: a callback)
 16. Bit flip: after a Sync, `FlipBit` changes exactly that bit for an open handle, and
     the change survives a power loss; a second flip restores the byte; a missing name
     and a bit below 0 or past the end return the errors of R13 and change nothing.
+17. Stale pages: a Sync fails, the next one succeeds, then a power loss. Over many seeds
+    a stale page is seen lost; the bytes saved before the failure are always there
+    (R18, R19).
+18. Rewrite: as test 17, with a Rewrite before the second Sync: every byte survives every
+    power loss (R20). On MemFS and OSFS, Rewrite keeps the content and size, and a later
+    Write still appends at the end.
 
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 
@@ -205,3 +225,5 @@ Faults (D2: a callback)
 - D5 (decided 2026-12-31): the test chooses the bit (R13), not a random choice inside
   `PowerLoss`: the test then knows what was damaged and can check the exact result,
   and the crashes of existing seeds stay the same.
+- D6 (decided 2027-01-01): `Rewrite`, not a general `WriteAt`: no caller can change old
+  log bytes, and files stay in append mode.
