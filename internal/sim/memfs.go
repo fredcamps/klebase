@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"maps"
@@ -116,6 +117,23 @@ func (m *MemFS) Remove(name string) error {
 	return nil
 }
 
+// Rename gives the file from the name to, replacing the file that had it. Until SyncDir,
+// a power loss decides about each of the two names by itself (spec R21).
+func (m *MemFS) Rename(from, to string) error {
+	if err := errors.Join(checkName("rename", from), checkName("rename", to)); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.files[from]
+	if !ok {
+		return &fs.PathError{Op: "rename", Path: from, Err: fs.ErrNotExist}
+	}
+	delete(m.files, from) // first, so that a rename to its own name keeps the file
+	m.files[to] = f
+	return nil
+}
+
 // List returns the names in the MemFS, sorted, as they are now, durable or not;
 // after a crash, the names the crash left (spec test 15).
 func (m *MemFS) List() ([]string, error) {
@@ -124,7 +142,7 @@ func (m *MemFS) List() ([]string, error) {
 	return slices.Sorted(maps.Keys(m.files)), nil
 }
 
-// SyncDir makes every earlier Create and Remove durable: the names as they are now
+// SyncDir makes every earlier Create, Remove and Rename durable: the names as they are now
 // survive a power loss (spec R6).
 func (m *MemFS) SyncDir() error {
 	m.mu.Lock()

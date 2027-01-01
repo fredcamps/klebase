@@ -1,7 +1,7 @@
 # Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
-Status: done (2026-12-27; R13 on 2026-12-31, M2; R9 and R18-R20 on 2027-01-01, M3);
-`Rename` (R21, test 19) draft · Milestone: M1 · Source: docs/MILESTONES.md "M1"
+Status: done (2026-12-27; R13 on 2026-12-31, M2; R9 and R18-R21 on 2027-01-01, M3)
+· Milestone: M1 · Source: docs/MILESTONES.md "M1"
 deliverables 1 and 3, docs/ARCHITECTURE.md Tier 5
 
 ## Goal

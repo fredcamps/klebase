@@ -41,14 +41,19 @@ type FS interface {
 	// POSIX unlink it removes only the name: an open File keeps working.
 	Remove(name string) error
 
-	// SyncDir makes every earlier Create and Remove durable. Syncing a file's data
-	// does not make its name durable: a new file can vanish, and a removed one come
-	// back, in a power loss until SyncDir.
+	// Rename gives the file from the name to, and replaces the file that had it. It
+	// fails with fs.ErrNotExist if from is missing. An open File keeps working. It does
+	// not Sync the file's data.
+	Rename(from, to string) error
+
+	// SyncDir makes every earlier Create, Remove and Rename durable. Syncing a file's
+	// data does not make its name durable: a new file can vanish, and a removed one
+	// come back, in a power loss until SyncDir.
 	SyncDir() error
 
 	// List returns the names of the directory's regular files, sorted, as the
-	// directory is now: creates and removes show at once, durable or not. The slice
-	// is the caller's to change.
+	// directory is now: every change shows at once, durable or not. The slice is the
+	// caller's to change.
 	List() ([]string, error)
 }
 

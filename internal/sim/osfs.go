@@ -84,7 +84,21 @@ func (o *OSFS) Remove(name string) error {
 	return os.Remove(p)
 }
 
-// SyncDir syncs the root directory, which makes earlier creates and removes durable.
+// Rename gives the file from the name to, replacing the file that had it.
+func (o *OSFS) Rename(from, to string) error {
+	oldPath, err := o.path("rename", from)
+	if err != nil {
+		return err
+	}
+	newPath, err := o.path("rename", to)
+	if err != nil {
+		return err
+	}
+	return os.Rename(oldPath, newPath)
+}
+
+// SyncDir syncs the root directory, which makes earlier creates, removes and renames
+// durable.
 func (o *OSFS) SyncDir() error {
 	d, err := os.Open(o.dir)
 	if err != nil {
