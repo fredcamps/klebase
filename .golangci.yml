@@ -67,6 +67,7 @@ linters:
           files: ["**/internal/node/*.go", "!$test"]
           allow:
             - $gostd
+            - github.com/fredcamps/klebase/internal/catalog$
             - github.com/fredcamps/klebase/internal/checkpoint$
             - github.com/fredcamps/klebase/internal/engine$
             - github.com/fredcamps/klebase/internal/mvcc$

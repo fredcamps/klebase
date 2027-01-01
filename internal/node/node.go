@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -162,8 +163,13 @@ func cleanUp(fsys sim.FS, floor uint64) error {
 	return fsys.SyncDir()
 }
 
-// Submit commits b and returns its LSN, as sequencer.Submit does.
+// Submit commits b and returns its LSN, as sequencer.Submit does. Only the node itself writes
+// to db 0, so in b or conds it is sequencer.ErrInvalid (catalog spec, CT6).
 func (n *Node) Submit(ctx context.Context, b record.Batch, conds ...sequencer.Condition) (uint64, error) {
+	if slices.ContainsFunc(b.Ops, func(op record.Op) bool { return op.DBID == 0 }) ||
+		slices.ContainsFunc(conds, func(c sequencer.Condition) bool { return c.DBID == 0 }) {
+		return 0, fmt.Errorf("%w: db 0 is the system database", sequencer.ErrInvalid)
+	}
 	return n.seq.Submit(ctx, b, conds...)
 }
 

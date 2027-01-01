@@ -132,4 +132,5 @@ Verification (broken versions, run by hand, not committed)
 
 - Every dropped store leaves one small entry forever, and costs one seek in Open.
 - Removing a store copies paths of the tree, so it is slower than cutting off a whole branch.
-- A drop cannot be undone.
+- A drop cannot be undone: the clean-up starts at once. Restoring the database as of a time
+  before the drop comes with the archive (M9).
