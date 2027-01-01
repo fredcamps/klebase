@@ -19,28 +19,41 @@ var ErrPoisoned = errors.New("wal: log poisoned by a failed write or sync")
 // ErrBadLSN is returned by Append for a group whose FirstLSN is not NextLSN.
 var ErrBadLSN = errors.New("wal: group is not at the next LSN")
 
-// Log is an open write-ahead log with one segment (M1). It is not safe for
+// maxSegmentLen is the most bytes a segment holds (spec G1).
+const maxSegmentLen = 64 << 20
+
+// Log is an open write-ahead log. It appends to its last segment. It is not safe for
 // concurrent use: the sequencer is its only writer.
 type Log struct {
-	f      sim.File
-	h      header
-	next   uint64 // the LSN of the next batch
-	body   []byte // reused encode buffers
+	fs     sim.FS
+	rnd    sim.Rand
+	limit  int64    // the most bytes of a segment
+	f      sim.File // the last segment
+	h      header   // its header
+	size   int64    // its size
+	next   uint64   // the LSN of the next batch
+	body   []byte   // reused encode buffers
 	frame  []byte
 	poison error // the first failed write or Sync, wrapped
 }
 
-// Open recovers the log in fs, Syncs it, then calls replay once per recovered group
-// in LSN order (spec R1-R9). With no segment, or only an unfinished one, it creates
-// the first one (H4, R6). An error from replay is returned as is, and no Log is
-// returned on any error.
+// Open recovers the log in fs and calls replay once per recovered group in LSN
+// order, only with groups that are durable (spec R1-R9, G4-G7). With no segment, or an
+// unfinished last one, it creates one (H4, R6). An error from replay is returned as is.
+// On any error no Log is returned, and replay may have run for some groups: the caller
+// must throw its state away.
 func Open(fs sim.FS, rnd sim.Rand, replay func(record.Group) error) (*Log, error) {
-	names, err := fs.List()
+	return openLimit(fs, rnd, maxSegmentLen, replay)
+}
+
+// openLimit is Open with segments of at most limit bytes, so tests can rotate often.
+func openLimit(fs sim.FS, rnd sim.Rand, limit int64, replay func(record.Group) error) (*Log, error) {
+	all, err := fs.List()
 	if err != nil {
 		return nil, fmt.Errorf("wal: list: %w", err)
 	}
 	var segments []string
-	for _, name := range names {
+	for _, name := range all {
 		if !strings.HasSuffix(name, ".wal") {
 			continue
 		}
@@ -49,91 +62,124 @@ func Open(fs sim.FS, rnd sim.Rand, replay func(record.Group) error) (*Log, error
 		}
 		segments = append(segments, name)
 	}
-	switch len(segments) {
-	case 0:
-		return newLog(fs, rnd)
-	case 1:
-	default:
-		return nil, fmt.Errorf("wal: %d segments, M1 allows 1: %w", len(segments), ErrCorrupt)
-	}
 
-	name := segments[0]
-	f, err := fs.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("wal: open %s: %w", name, err)
-	}
-	l, groups, err := recoverSegment(f, name)
-	switch {
-	case errors.Is(err, errHeaderOnly):
-		// An unfinished creation (R6): its header or directory entry may never
-		// have been synced. Remove it durably, then create the first segment.
-		if err := errors.Join(f.Close(), fs.Remove(name), fs.SyncDir()); err != nil {
-			return nil, fmt.Errorf("wal: remove header-only %s: %w", name, err)
+	l := &Log{fs: fs, rnd: rnd, limit: limit, h: header{timeline: 1}, next: 1}
+	for i, name := range segments {
+		if err := l.openSegment(name, i == len(segments)-1, replay); err != nil {
+			return nil, err
 		}
-		return newLog(fs, rnd)
-	case err != nil:
-		return nil, errors.Join(fmt.Errorf("wal: %s: %w", name, err), f.Close())
 	}
-	for _, g := range groups {
-		if err := replay(g); err != nil {
-			return nil, errors.Join(err, f.Close())
+	if l.f == nil {
+		if err := l.rotate(); err != nil {
+			return nil, err
 		}
 	}
 	return l, nil
 }
 
-// newLog creates the first segment (H4); M1 has one segment, so it is always
-// timeline 1, first_lsn 1.
-func newLog(fs sim.FS, rnd sim.Rand) (*Log, error) {
-	f, h, err := createSegment(fs, rnd, 1, 1)
-	if err != nil {
-		return nil, err
+// openSegment recovers one segment and replays it. The last one stays open as l.f,
+// unless it was an unfinished creation: that one is removed.
+func (l *Log) openSegment(name string, last bool, replay func(record.Group) error) error {
+	// Names sort by timeline first, so a lower timeline after a higher one fails here too.
+	if _, firstLSN, _ := parseSegmentName(name); firstLSN != l.next {
+		return fmt.Errorf("wal: %s does not start at lsn %d: a segment is missing: %w",
+			name, l.next, ErrCorrupt)
 	}
-	return &Log{f: f, h: h, next: h.firstLSN}, nil
+	f, err := l.fs.Open(name)
+	if err != nil {
+		return fmt.Errorf("wal: open %s: %w", name, err)
+	}
+	groups, err := l.recoverSegment(f, name, last)
+	switch {
+	case last && errors.Is(err, errHeaderOnly):
+		// An unfinished creation (R6): its header or directory entry may never have
+		// been synced. Remove it durably.
+		if err := errors.Join(f.Close(), l.fs.Remove(name), l.fs.SyncDir()); err != nil {
+			return fmt.Errorf("wal: remove header-only %s: %w", name, err)
+		}
+		return nil
+	case err != nil:
+		return errors.Join(fmt.Errorf("wal: %s: %w", name, err), f.Close())
+	}
+	for _, g := range groups {
+		if err := replay(g); err != nil {
+			return errors.Join(err, f.Close())
+		}
+	}
+	if last {
+		l.f = f
+		return nil
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("wal: close %s: %w", name, err)
+	}
+	return nil
+}
+
+// rotate creates the next segment and makes it the last one. The old one needs no
+// Sync: each of its frames already had one (spec G2).
+func (l *Log) rotate() error {
+	f, h, err := createSegment(l.fs, l.rnd, l.h.timeline, l.next)
+	if err != nil {
+		return err
+	}
+	old := l.f
+	l.f, l.h, l.size = f, h, headerLen
+	if old == nil {
+		return nil
+	}
+	if err := old.Close(); err != nil {
+		return fmt.Errorf("wal: close full segment: %w", err)
+	}
+	return nil
 }
 
 // errHeaderOnly marks a segment no longer than its header, possibly after a torn
-// tail was truncated (R6). It never leaves Open.
-var errHeaderOnly = errors.New("wal: header-only segment")
+// tail was truncated (R6). In an earlier segment it is corruption (G5).
+var errHeaderOnly = fmt.Errorf("header-only segment: %w", ErrCorrupt)
 
 // recoverSegment reads f whole and applies the recovery rules in order: header
-// (R3), frames and the resync scan (R4, R5), the header-only rule (R6), the name
-// check (R7), then a Rewrite and a Sync (R8), so nothing is replayed that is not
-// durable.
-func recoverSegment(f sim.File, name string) (*Log, []record.Group, error) {
+// (R3), frames and the resync scan (R4, R5), the header-only rule (R6) and the name
+// check (R7). Only the last segment may have a torn tail (G5); it also gets a Rewrite
+// and a Sync (R8), so nothing is replayed that is not durable. On success l stands at
+// the end of this segment.
+func (l *Log) recoverSegment(f sim.File, name string, last bool) ([]record.Group, error) {
 	buf, err := readAll(f)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(buf) <= headerLen {
-		return nil, nil, errHeaderOnly
+		return nil, errHeaderOnly
 	}
 	h, err := parseHeader(buf)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	next := h.firstLSN
 	var groups []record.Group
 	size := len(buf)
 	for off := headerLen; off < len(buf); {
 		body, end, ok := readFrame(buf, off, h.segID)
+		if !ok && !last {
+			return nil, fmt.Errorf("bad frame at offset %d, not in the last segment: %w", off, ErrCorrupt)
+		}
 		if !ok {
 			if p, found := validFrameAfter(buf, off+1, h); found {
-				return nil, nil, fmt.Errorf("valid frame at offset %d after a bad frame at %d: %w",
+				return nil, fmt.Errorf("valid frame at offset %d after a bad frame at %d: %w",
 					p, off, ErrCorrupt)
 			}
 			if err := f.Truncate(int64(off)); err != nil { // a torn tail (R5)
-				return nil, nil, fmt.Errorf("truncate torn tail at %d: %w", off, err)
+				return nil, fmt.Errorf("truncate torn tail at %d: %w", off, err)
 			}
 			size = off
 			break
 		}
 		g, err := decodeFrame(body, h.fmt)
 		if err != nil {
-			return nil, nil, fmt.Errorf("frame at offset %d: %w", off, err)
+			return nil, fmt.Errorf("frame at offset %d: %w", off, err)
 		}
 		if g.FirstLSN != next {
-			return nil, nil, fmt.Errorf("frame at offset %d has lsn %d, want %d: %w",
+			return nil, fmt.Errorf("frame at offset %d has lsn %d, want %d: %w",
 				off, g.FirstLSN, next, ErrCorrupt)
 		}
 		next += uint64(len(g.Batches))
@@ -141,19 +187,22 @@ func recoverSegment(f sim.File, name string) (*Log, []record.Group, error) {
 		off = end
 	}
 	if size <= headerLen {
-		return nil, nil, errHeaderOnly
+		return nil, errHeaderOnly
 	}
 	if timeline, firstLSN, _ := parseSegmentName(name); timeline != h.timeline || firstLSN != h.firstLSN {
-		return nil, nil, fmt.Errorf("name says timeline %d first_lsn %d, header says %d %d: %w",
+		return nil, fmt.Errorf("name says timeline %d first_lsn %d, header says %d %d: %w",
 			timeline, firstLSN, h.timeline, h.firstLSN, ErrCorrupt)
 	}
-	if err := f.Rewrite(); err != nil { // a Sync alone may skip bytes an earlier one lost
-		return nil, nil, fmt.Errorf("rewrite: %w", err)
+	if last {
+		if err := f.Rewrite(); err != nil { // a Sync alone may skip bytes an earlier one lost
+			return nil, fmt.Errorf("rewrite: %w", err)
+		}
+		if err := f.Sync(); err != nil {
+			return nil, fmt.Errorf("sync: %w", err)
+		}
 	}
-	if err := f.Sync(); err != nil {
-		return nil, nil, fmt.Errorf("sync: %w", err)
-	}
-	return &Log{f: f, h: h, next: next}, groups, nil
+	l.h, l.size, l.next = h, int64(size), next
+	return groups, nil
 }
 
 // validFrameAfter is the resync scan (spec R5): it looks for a valid frame at any
@@ -194,9 +243,10 @@ func readAll(f sim.File) ([]byte, error) {
 func (l *Log) NextLSN() uint64 { return l.next }
 
 // Append writes g as one frame with one Write and one Sync, and returns nil only
-// once the frame is durable (spec A1, A2). A group not at NextLSN is ErrBadLSN and
-// an invalid one record.ErrInvalidGroup; both write nothing. A failed write or Sync
-// poisons the log (A3); M1 never retries a Sync (A4).
+// once the frame is durable (spec A1, A2). If the frame does not fit in the segment, it
+// starts a new one first (G1). A group not at NextLSN is ErrBadLSN and
+// an invalid one record.ErrInvalidGroup; both write nothing. A failed write, Sync or
+// rotation poisons the log (A3, G3); a Sync is never retried (A4).
 func (l *Log) Append(g record.Group) error {
 	if l.poison != nil {
 		return fmt.Errorf("%w: %w", ErrPoisoned, l.poison)
@@ -209,13 +259,7 @@ func (l *Log) Append(g record.Group) error {
 		return fmt.Errorf("wal: %w", err)
 	}
 	l.body = body
-	l.frame = appendFrame(l.frame[:0], l.h.segID, body)
-
-	err = writeFull(l.f, l.frame)
-	if err == nil {
-		err = l.f.Sync()
-	}
-	if err != nil {
+	if err := l.write(body); err != nil {
 		l.poison = fmt.Errorf("wal: append at lsn %d: %w", g.FirstLSN, err)
 		return fmt.Errorf("%w: %w", ErrPoisoned, l.poison)
 	}
@@ -223,7 +267,24 @@ func (l *Log) Append(g record.Group) error {
 	return nil
 }
 
-// Close closes the segment file.
+// write saves body as one frame, in a new segment if this one is full. A segment
+// without frames never rotates: the next one would have the same name.
+func (l *Log) write(body []byte) error {
+	n := int64(frameHeaderLen + len(body))
+	if l.size > headerLen && l.size+n > l.limit {
+		if err := l.rotate(); err != nil {
+			return err
+		}
+	}
+	l.frame = appendFrame(l.frame[:0], l.h.segID, body)
+	if err := writeFull(l.f, l.frame); err != nil {
+		return err
+	}
+	l.size += n
+	return l.f.Sync()
+}
+
+// Close closes the last segment.
 func (l *Log) Close() error {
 	return l.f.Close()
 }
