@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -64,6 +65,34 @@ func TestOpenKeepsTenMinutes(t *testing.T) {
 			if got := n.Snapshot().GCHorizon(); got != step.horizon {
 				t.Errorf("horizon %d, want %d", got, step.horizon)
 			}
+		}
+		stop(t, n)
+	})
+}
+
+// Clock spec test 5 (I8): the samples are the same after a restart, from the log alone and
+// from a checkpoint with a newer log.
+func TestSamplesSurviveARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := sim.NewMemFS(1)
+		n, _ := start(t, mem)
+		for range 5 {
+			commit(t, n, 2)
+			sleep(1500 * time.Millisecond)
+		}
+		for _, checkpoints := range [][]uint64{nil, {10}} {
+			wantList(t, mem, checkpoints...)
+			want := n.Snapshot().Samples()
+			if len(want) < 5 {
+				t.Fatalf("samples %v, want 5 or more", want)
+			}
+			stop(t, n)
+			n, _ = start(t, mem)
+			if got := n.Snapshot().Samples(); !slices.Equal(got, want) {
+				t.Errorf("samples %v, want %v", got, want)
+			}
+			sleep(5 * time.Minute) // the first round writes a checkpoint
+			commit(t, n, 1)
 		}
 		stop(t, n)
 	})

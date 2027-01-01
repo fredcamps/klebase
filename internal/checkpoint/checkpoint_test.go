@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -34,7 +35,7 @@ func apply(t *testing.T, db *mvcc.DB, n int) {
 		case 1, 2, 3:
 			op.Value = fmt.Append(nil, "value ", lsn)
 		}
-		g := record.Group{FirstLSN: lsn, Batches: []record.Batch{{Ops: []record.Op{op}}}}
+		g := record.Group{FirstLSN: lsn, CommitUnixMs: int64(lsn) * 300, Batches: []record.Batch{{Ops: []record.Op{op}}}}
 		if err := db.Apply(g); err != nil {
 			t.Fatal(err)
 		}
@@ -49,8 +50,8 @@ func newDB(t *testing.T, n int) *mvcc.DB {
 	return db
 }
 
-// entries returns every version in s. Two snapshots with the same LSN, horizon and
-// entries give the same answer to every read.
+// entries returns every version in s. Two snapshots with the same LSN, horizon, samples
+// and entries give the same answer to every read.
 func entries(t *testing.T, s *mvcc.Snapshot) (all []engine.Mutation) {
 	t.Helper()
 	it := s.Entries(t.Context())
@@ -73,6 +74,9 @@ func wantRead(t *testing.T, fsys sim.FS, want *mvcc.Snapshot) *mvcc.DB {
 	got := db.Snapshot()
 	if got.LSN() != want.LSN() || got.GCHorizon() != want.GCHorizon() {
 		t.Fatalf("LSN %d, horizon %d; want %d, %d", got.LSN(), got.GCHorizon(), want.LSN(), want.GCHorizon())
+	}
+	if !slices.Equal(got.Samples(), want.Samples()) {
+		t.Fatalf("samples %v, want %v", got.Samples(), want.Samples())
 	}
 	if !reflect.DeepEqual(entries(t, got), entries(t, want)) {
 		t.Fatalf("checkpoint at LSN %d holds other entries", want.LSN())
@@ -126,7 +130,9 @@ func TestWriteThenRead(t *testing.T) {
 		for _, n := range []int{1, 100, 5000} {
 			t.Run(fmt.Sprintf("%s, LSN %d", name, n), func(t *testing.T) {
 				s := newDB(t, n).Snapshot()
-				old, err := mvcc.Restore(btree.Empty(), s.LSN(), uint64(n/2), s.Entries(t.Context()))
+				horizon := uint64(n / 2)
+				samples := slices.DeleteFunc(s.Samples(), func(s mvcc.Sample) bool { return s.LSN < horizon })
+				old, err := mvcc.Restore(btree.Empty(), horizon, samples, s.Entries(t.Context()))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -181,11 +187,54 @@ func TestDamagedFile(t *testing.T) {
 	wantCorrupt(t, 9, good)
 }
 
-// rawFile returns a file at LSN 8 with a good crc: the header, then the raw body.
+// Clock spec test 4 (I6): the exact bytes of a small file.
+func TestGoldenFile(t *testing.T) {
+	db := mvcc.New(btree.Empty())
+	for lsn, op := range []record.Op{
+		{Type: record.OpPut, DBID: 1, StoreID: 2, Key: []byte("k"), Value: []byte("v")},
+		{Type: record.OpSetHorizon, Horizon: 1},
+	} {
+		g := record.Group{FirstLSN: uint64(lsn + 1), CommitUnixMs: int64(lsn+5) * 1000}
+		g.Batches = []record.Batch{{Ops: []record.Op{op}}}
+		if err := db.Apply(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got bytes.Buffer
+	if err := encode(t.Context(), &got, db.Snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	const want = "4b4c4350" + "02" + "0000000000000001" + // magic, format, horizon 1
+		"00000002" + // two samples
+		"0000000000000001" + "0000000000000005" + // LSN 1, second 5
+		"0000000000000002" + "0000000000000006" + // LSN 2, second 6
+		"00000014" + "00000002" + // a key of 20 bytes, a value of 2
+		"00000001" + "00000002" + "01" + "6b0001" + "fffffffffffffffe" + "0176" +
+		"00000000" // the end mark
+	b := got.Bytes()
+	if body := hex.EncodeToString(b[:len(b)-4]); body != want {
+		t.Errorf("file\n got %s\nwant %s", body, want)
+	}
+	if sum := binary.BigEndian.Uint32(b[len(b)-4:]); sum != crc32.Checksum(b[:len(b)-4], castagnoli) {
+		t.Errorf("crc %#x", sum)
+	}
+}
+
+// rawFile returns a file with a good crc, and one sample at LSN 8: the header, then the raw
+// body.
 func rawFile(magic uint32, format byte, body ...byte) []byte {
+	return rawSamples(magic, format, 1, []uint64{8, 5}, body...)
+}
+
+// rawSamples is rawFile with horizon 3, a sample count, and the numbers of the samples.
+func rawSamples(magic uint32, format byte, count uint32, numbers []uint64, body ...byte) []byte {
 	b := append(binary.BigEndian.AppendUint32(nil, magic), format)
-	b = binary.BigEndian.AppendUint64(b, 8)
-	b = append(binary.BigEndian.AppendUint64(b, 0), body...)
+	b = binary.BigEndian.AppendUint64(b, 3)
+	b = binary.BigEndian.AppendUint32(b, count)
+	for _, n := range numbers {
+		b = binary.BigEndian.AppendUint64(b, n)
+	}
+	b = append(b, body...)
 	return binary.BigEndian.AppendUint32(b, crc32.Checksum(b, castagnoli))
 }
 
@@ -208,6 +257,13 @@ func TestWrongContent(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"magic":           rawFile(magic+1, format, end...),
 		"format":          rawFile(magic, format+1, end...),
+		"format 1":        rawFile(magic, 1, end...),
+		"no samples":      rawSamples(magic, format, 0, nil, end...),
+		"sample order":    rawSamples(magic, format, 2, []uint64{9, 4, 8, 5}, end...),
+		"second order":    rawSamples(magic, format, 2, []uint64{7, 5, 8, 5}, end...),
+		"below horizon":   rawSamples(magic, format, 2, []uint64{2, 4, 8, 5}, end...),
+		"other LSN":       rawSamples(magic, format, 1, []uint64{7, 5}, end...),
+		"huge count":      rawSamples(magic, format, 1<<32-1, []uint64{8, 5}, end...),
 		"no end mark":     rawFile(magic, format, entry(8, 0)...),
 		"LSN too high":    rawFile(magic, format, append(entry(9, 0), end...)...),
 		"unknown tag":     rawFile(magic, format, append(entry(8, 2), end...)...),

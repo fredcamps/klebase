@@ -70,7 +70,7 @@ func TestReadsMatchModel(t *testing.T) {
 
 			s := d.Snapshot()
 			if seed%2 == 1 { // read from a restored copy instead
-				restored, err := mvcc.Restore(btree.Empty(), s.LSN(), 0, s.Entries(t.Context()))
+				restored, err := mvcc.Restore(btree.Empty(), 0, s.Samples(), s.Entries(t.Context()))
 				if err != nil {
 					t.Fatal(err)
 				}

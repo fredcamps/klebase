@@ -135,7 +135,7 @@ func TestCollectMatchesModel(t *testing.T) {
 					t.Fatal("the pass changed an older snapshot")
 				}
 				if r.IntN(2) == 0 { // the same versions are also right after a restart
-					restored, err := mvcc.Restore(btree.Empty(), d.Snapshot().LSN(), horizon, d.Snapshot().Entries(t.Context()))
+					restored, err := mvcc.Restore(btree.Empty(), horizon, d.Snapshot().Samples(), d.Snapshot().Entries(t.Context()))
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -1,6 +1,6 @@
 # Spec: the clock index (M3)
 
-Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", known issues 1, 27 and 41
+Status: done (2027-01-01) · Milestone: M3 · Source: docs/MILESTONES.md "M3", known issues 1, 27 and 41
 
 ## Goal
 
@@ -25,7 +25,7 @@ samples   (951, 14:05:01)    (981, 14:05:02)
 The second is `commit_unix_ms / 1000`, rounded down. The commit time never goes back
 (sequencer.md, S5).
 
-## API (Go names are proposals)
+## API
 
 ```go
 // in internal/mvcc
@@ -90,9 +90,10 @@ Checkpoint (checkpoint.md)
 
 Verification (broken versions, run by hand, not committed)
 - Keeping the first LSN of a second in place of the last: tests 1, 2 and 3 fail.
-- Changing the newest sample in place: test 1 fails.
+- A GC step that does not carry the samples over: tests 1 and 3 fail.
 - Not removing samples below the horizon: tests 2 and 3 fail.
-- A checkpoint without the older samples: tests 5 and 6 fail.
+- A checkpoint without the older samples: tests 5 and 6 fail, and so does checkpoint.md
+  test 1.
 
 ## Decisions
 

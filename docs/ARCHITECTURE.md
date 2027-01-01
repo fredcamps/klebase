@@ -526,9 +526,10 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
   Checkpoints need no step here: taking the current Snapshot is one atomic read, and the
   file is written by another goroutine (internal/node)
 
-  Time index: every frame carries commit_unix_ms, so (lsn, time) pairs are rebuilt by replay
-  and reach the replica with the primary's clock; an in-memory index over them maps
-  "10 minutes ago" to an LSN for retention and for the slider.
+  Time index: every frame carries commit_unix_ms, so (lsn, time) pairs, one per second with a
+  commit, are rebuilt by replay; the checkpoint holds the older ones. They are in the Snapshot
+  and reach the replica with the primary's clock; they map "10 minutes ago" to an LSN for the
+  slider. Retention uses the monotonic clock instead.
   Readers only ever take X ≤ applied_lsn, so they can never see a half-applied group.
 ====================================================================================================
               │ fsynced frames                                        ▲ WatchWAL(applied_lsn + 1)

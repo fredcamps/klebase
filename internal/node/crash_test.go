@@ -18,6 +18,7 @@ import (
 
 	"github.com/fredcamps/klebase/internal/btree"
 	"github.com/fredcamps/klebase/internal/checkpoint"
+	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/node"
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
@@ -140,6 +141,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 	fsys := newFaultFS(seed)
 	segmentLen := 1 + rng.Int64N(6000)
 	var history []record.Batch // history[i] must be at LSN i+1
+	var samples []mvcc.Sample  // before the last stop
 	var unknown []record.Batch // the batch whose Submit returned ErrUnknown, if any
 	known := files{damaged: map[uint64]bool{}, good: map[uint64]bool{}}
 
@@ -171,6 +173,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			return
 		}
 		unknown = nil
+		wantSamplesKept(t, n.Snapshot(), samples, 0)
 		last := uint64(len(history))
 		wantState(t, n, history, last)
 		wantState(t, n, history, rng.Uint64N(last+1))
@@ -205,6 +208,7 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			known.segments = slices.Compact(known.segments)
 		}
 		fsys.arm(0)
+		samples = n.Snapshot().Samples()
 
 		crash := []string{"closed", "restart", "power loss", "power loss"}[rng.IntN(4)]
 		stats[crash]++

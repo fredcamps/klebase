@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/fredcamps/klebase/internal/engine"
 	"github.com/fredcamps/klebase/internal/keys"
@@ -15,13 +16,20 @@ func (s *Snapshot) Entries(ctx context.Context) engine.Iterator {
 	return s.tree.Seek(ctx, nil)
 }
 
-// Restore returns a database at lsn that holds entries, stored in empty. It keeps the
-// bytes of the entries, so they must not change afterwards. Entries that Apply could not
-// have written up to lsn are ErrCorrupt.
-func Restore(empty engine.Snapshot, lsn, gcHorizon uint64, entries engine.Iterator) (*DB, error) {
-	if gcHorizon > lsn {
-		return nil, fmt.Errorf("%w: GC horizon %d above LSN %d", ErrCorrupt, gcHorizon, lsn)
+// Restore returns a database at the LSN of the last sample that holds entries, stored in
+// empty. It keeps samples and the bytes of the entries, so they must not change afterwards.
+// Samples and entries that Apply could not have written are ErrCorrupt.
+func Restore(empty engine.Snapshot, gcHorizon uint64, samples []Sample, entries engine.Iterator) (*DB, error) {
+	if len(samples) == 0 || samples[0].LSN < max(gcHorizon, 1) {
+		return nil, fmt.Errorf("%w: %d samples, the first one below GC horizon %d", ErrCorrupt, len(samples), gcHorizon)
 	}
+	for i, s := range samples[1:] {
+		if before := samples[i]; s.LSN <= before.LSN || s.Unix <= before.Unix {
+			return nil, fmt.Errorf("%w: sample %v after %v", ErrCorrupt, s, before)
+		}
+	}
+	closed, newest := samples[:len(samples)-1], samples[len(samples)-1]
+	lsn := newest.LSN
 	tree := empty
 	var last []byte
 	for entries.Next() {
@@ -49,6 +57,8 @@ func Restore(empty engine.Snapshot, lsn, gcHorizon uint64, entries engine.Iterat
 		return nil, fmt.Errorf("mvcc: restore: %w", err)
 	}
 	d := &DB{}
-	d.current.Store(&Snapshot{tree: tree, lsn: lsn, gcHorizon: gcHorizon})
+	d.current.Store(&Snapshot{
+		tree: tree, lsn: lsn, gcHorizon: gcHorizon, second: newest.Unix, samples: slices.Clip(closed),
+	})
 	return d, nil
 }

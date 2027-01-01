@@ -16,7 +16,7 @@ Not here:
 - choosing which one to load, replaying the log after it, and the timer (`internal/node`,
   next step)
 - deleting old checkpoints and log segments (the step after)
-- the (lsn, time) samples of known issue 27: they come with the time index
+- what the clock samples mean (clock.md)
 - the timeline: it comes with promote (M5+)
 
 ## File
@@ -25,9 +25,10 @@ All integers are big-endian.
 
 ```
 name   = %016x.ckpt with the LSN          e.g. 00000000000003e8.ckpt
-file   = [ magic u32 | fmt u8 | lsn u64 | gc_horizon u64 | entry… | 0 u32 | crc u32 ]
+file   = [ magic u32 | fmt u8 | gc_horizon u64 | count u32 | sample… | entry… | 0 u32 | crc u32 ]
+sample = [ lsn u64 | unix i64 ]           count times; the last one has the LSN of the name
 entry  = [ key_len u32 | value_len u32 | key | value ]
-magic  = 0x4B4C4350 ("KLCP"); fmt = 1
+magic  = 0x4B4C4350 ("KLCP"); fmt = 2 (1 had no samples, and is refused)
 crc    = crc32c of every byte before it
 ```
 
@@ -51,7 +52,8 @@ func RemoveBefore(fs sim.FS, lsn uint64) error
 
 // in internal/mvcc
 func (s *Snapshot) Entries(ctx context.Context) engine.Iterator // every raw entry
-func Restore(empty engine.Snapshot, lsn, gcHorizon uint64, entries engine.Iterator) (*DB, error)
+func Restore(empty engine.Snapshot, gcHorizon uint64, samples []Sample,
+	entries engine.Iterator) (*DB, error) // the LSN is the one of the last sample
 ```
 
 ## Rules
@@ -73,7 +75,7 @@ Read
   memory is reserved for them.
 - K6. Restore refuses keys that are not in strict order, keys that do not parse, an LSN
   of 0 or above the checkpoint's, and an unknown value tag. With a good crc, these mean
-  a bug.
+  a bug. The rules for the samples are in clock.md, I7.
 - K7. The crc is known only at the end, so nothing is returned before it is checked.
 - K8. List ignores every name that is not exactly 16 lowercase hex digits and `.ckpt`.
 

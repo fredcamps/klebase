@@ -30,7 +30,7 @@ func (l *entryList) Err() error    { return l.err }
 func TestRestore(t *testing.T) {
 	d := mvcc.New(btree.Empty())
 	applyNext(t, d, put("k", "v"), put("k", ""), del("k"), put("other", "x")) // LSNs 1 to 4
-	d, err := mvcc.Restore(btree.Empty(), 4, 0, d.Snapshot().Entries(t.Context()))
+	d, err := mvcc.Restore(btree.Empty(), 0, d.Snapshot().Samples(), d.Snapshot().Entries(t.Context()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestRestore(t *testing.T) {
 	wantGet(t, s, "k", 4, nil)
 	wantGet(t, s, "k", 5, new("new"))
 
-	d, err = mvcc.Restore(btree.Empty(), 5, 3, s.Entries(t.Context()))
+	d, err = mvcc.Restore(btree.Empty(), 3, s.Samples(), s.Entries(t.Context()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,7 @@ func TestRestoreRefuses(t *testing.T) {
 		return engine.Mutation{Key: keys.AppendPrimary(nil, userDB, users, []byte(key), lsn), Value: value}
 	}
 	good := entry("b", 2, 0x01)
+	atTwo := []mvcc.Sample{{LSN: 2, Unix: 5}}
 	damaged := engine.Mutation{Key: append(bytes.Clone(good.Key), 0), Value: good.Value}
 	errRead := errors.New("read failed")
 	for name, tc := range map[string]struct {
@@ -80,13 +81,44 @@ func TestRestoreRefuses(t *testing.T) {
 		"failed iterator":   {&entryList{entries: []engine.Mutation{good}, err: errRead}, 0, errRead},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if d, err := mvcc.Restore(btree.Empty(), 2, tc.horizon, tc.entries); !errors.Is(err, tc.want) || d != nil {
+			if d, err := mvcc.Restore(btree.Empty(), tc.horizon, atTwo, tc.entries); !errors.Is(err, tc.want) || d != nil {
 				t.Errorf("restore = %v, %v; want no database, %v", d, err, tc.want)
 			}
 		})
 	}
-	if _, err := mvcc.Restore(btree.Empty(), 2, 2, &entryList{entries: []engine.Mutation{good}}); err != nil {
+	if _, err := mvcc.Restore(btree.Empty(), 2, atTwo, &entryList{entries: []engine.Mutation{good}}); err != nil {
 		t.Errorf("restore of a good entry: %v", err)
+	}
+}
+
+// Clock spec I7 and I8: a restored database has the same samples and continues with them.
+// Samples that Apply never makes are refused.
+func TestRestoreSamples(t *testing.T) {
+	at := func(lsn uint64, unix int64) mvcc.Sample { return mvcc.Sample{LSN: lsn, Unix: unix} }
+	d, err := mvcc.Restore(btree.Empty(), 3, []mvcc.Sample{at(3, 10), at(7, 12)}, &entryList{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSamples(t, d.Snapshot(), at(3, 10), at(7, 12))
+	mustApplyAt(t, d, 12_900, put("k", "8"))
+	mustApplyAt(t, d, 13_000, put("k", "9"))
+	wantSamples(t, d.Snapshot(), at(3, 10), at(8, 12), at(9, 13))
+
+	for name, samples := range map[string][]mvcc.Sample{
+		"none":              {},
+		"LSN 0":             {at(0, 10), at(7, 12)},
+		"below the horizon": {at(2, 10), at(7, 12)},
+		"same LSN":          {at(7, 10), at(7, 12)},
+		"same second":       {at(3, 12), at(7, 12)},
+		"earlier second":    {at(3, 13), at(7, 12)},
+	} {
+		horizon := uint64(3)
+		if name == "LSN 0" {
+			horizon = 0
+		}
+		if d, err := mvcc.Restore(btree.Empty(), horizon, samples, &entryList{}); !errors.Is(err, mvcc.ErrCorrupt) || d != nil {
+			t.Errorf("%s: restore = %v, %v; want no database, ErrCorrupt", name, d, err)
+		}
 	}
 }
 
@@ -96,7 +128,7 @@ func TestEntriesStopsWhenCancelled(t *testing.T) {
 	applyNext(t, d, put("k", "v"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := mvcc.Restore(btree.Empty(), 1, 0, d.Snapshot().Entries(ctx)); !errors.Is(err, context.Canceled) {
+	if _, err := mvcc.Restore(btree.Empty(), 0, d.Snapshot().Samples(), d.Snapshot().Entries(ctx)); !errors.Is(err, context.Canceled) {
 		t.Errorf("restore = %v, want context.Canceled", err)
 	}
 }

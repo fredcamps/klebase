@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -52,6 +53,7 @@ type gcModel struct {
 	versions int            // how many versions history has
 	lsn      uint64         // the newest LSN that was ever visible
 	horizon  uint64         // the newest horizon that was ever visible
+	samples  []mvcc.Sample  // of the newest snapshot that was ever visible
 }
 
 // add puts b at lsn. The LSNs that no client got before it belong to SetHorizons.
@@ -81,7 +83,8 @@ func (m *gcModel) check(t *testing.T, n *node.Node, rng *rand.Rand, stats map[st
 	if horizon > m.horizon {
 		stats["horizon moved"]++
 	}
-	m.lsn, m.horizon = lsn, horizon
+	wantSamplesKept(t, s, m.samples, m.horizon)
+	m.lsn, m.horizon, m.samples = lsn, horizon, s.Samples()
 	m.fill(lsn)
 	for _, x := range []uint64{horizon, lsn, horizon + rng.Uint64N(lsn-horizon+1)} {
 		wantState(t, n, m.history, x)
@@ -101,6 +104,28 @@ func (m *gcModel) check(t *testing.T, n *node.Node, rng *rand.Rand, stats map[st
 	}
 	if left < m.versions {
 		stats["versions removed"]++
+	}
+}
+
+// wantSamplesKept checks the clock samples of s against those of an earlier snapshot of the
+// same database (clock spec, I8). Without new commits they are the same.
+func wantSamplesKept(t *testing.T, s *mvcc.Snapshot, before []mvcc.Sample, horizon uint64) {
+	t.Helper()
+	got := s.Samples()
+	if len(before) == 0 {
+		return
+	}
+	newest := before[len(before)-1]
+	if s.LSN() == newest.LSN && s.GCHorizon() == horizon && !slices.Equal(got, before) {
+		t.Errorf("samples %v, want %v", got, before)
+	}
+	for _, old := range before {
+		lsn, err := s.LSNAt(old.Unix)
+		switch {
+		case old.LSN < s.GCHorizon() && old != newest: // it may be gone
+		case err != nil || lsn < old.LSN || lsn > old.LSN && old != newest:
+			t.Errorf("newest LSN at second %d is %d, %v; want %d", old.Unix, lsn, err, old.LSN)
+		}
 	}
 }
 

@@ -23,8 +23,9 @@ var ErrCorrupt = errors.New("checkpoint: corrupt file")
 
 const (
 	magic     = 0x4B4C4350       // "KLCP" in ASCII
-	format    = 1                // the version of the file format
-	headerLen = 4 + 1 + 8 + 8    // magic, format, LSN and GC horizon
+	format    = 2                // the version of the file format
+	headerLen = 4 + 1 + 8 + 4    // magic, format, GC horizon and sample count
+	sampleLen = 8 + 8            // LSN and second
 	suffix    = ".ckpt"          // of a complete checkpoint
 	tmpName   = "checkpoint.tmp" // of the one being written
 	bufferLen = 64 << 10         // of reads and writes
@@ -69,14 +70,19 @@ func write(ctx context.Context, fsys sim.FS, snap *mvcc.Snapshot, name string) e
 	return fsys.SyncDir()
 }
 
-// encode writes the whole file: header, entries, end mark and crc.
+// encode writes the whole file: header, clock samples, entries, end mark and crc.
 func encode(ctx context.Context, f io.Writer, snap *mvcc.Snapshot) error {
 	w := bufio.NewWriterSize(f, bufferLen)
 	be := binary.BigEndian
 	buf := be.AppendUint32(nil, magic)
 	buf = append(buf, format)
-	buf = be.AppendUint64(buf, snap.LSN())
 	buf = be.AppendUint64(buf, snap.GCHorizon())
+	samples := snap.Samples()
+	buf = be.AppendUint32(buf, uint32(len(samples)))
+	for _, s := range samples { // the last one has the LSN of the checkpoint
+		buf = be.AppendUint64(buf, s.LSN)
+		buf = be.AppendUint64(buf, uint64(s.Unix))
+	}
 	crc := uint32(0)
 	entries := snap.Entries(ctx)
 	for entries.Next() {
@@ -166,10 +172,21 @@ func decode(f sim.File, lsn uint64, empty engine.Snapshot) (*mvcc.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if be.Uint32(h) != magic || h[4] != format || be.Uint64(h[5:]) != lsn {
+	if be.Uint32(h) != magic || h[4] != format {
 		return nil, fmt.Errorf("%w: header % x", ErrCorrupt, h)
 	}
-	db, err := mvcc.Restore(empty, lsn, be.Uint64(h[13:]), r)
+	b, err := r.read(int64(be.Uint32(h[13:])) * sampleLen)
+	if err != nil {
+		return nil, err
+	}
+	samples := make([]mvcc.Sample, 0, len(b)/sampleLen)
+	for s := range slices.Chunk(b, sampleLen) {
+		samples = append(samples, mvcc.Sample{LSN: be.Uint64(s), Unix: int64(be.Uint64(s[8:]))})
+	}
+	if len(samples) == 0 || samples[len(samples)-1].LSN != lsn {
+		return nil, fmt.Errorf("%w: samples %v in the checkpoint at LSN %d", ErrCorrupt, samples, lsn)
+	}
+	db, err := mvcc.Restore(empty, be.Uint64(h[5:]), samples, r)
 	if err != nil {
 		return nil, err
 	}
