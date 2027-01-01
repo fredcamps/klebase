@@ -78,8 +78,9 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, db *mvcc.DB) (*Sequence
 }
 
 // Submit commits b and returns its LSN once it is durable and visible. If one of conds
-// is false just before b would be written, it returns ErrAborted. After ErrUnknown b may or may not be saved; after any other error it is not. ctx can
-// cancel only until b is accepted (spec S7).
+// is false just before b would be written, it returns ErrAborted. After ErrUnknown b
+// may or may not be saved; after any other error it is not. ctx can cancel only until b
+// is accepted (spec S7).
 func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
