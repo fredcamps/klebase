@@ -18,8 +18,8 @@ with answers, are collected in [Q_and_A.md](Q_and_A.md).
 | M5+ | Asynchronous replica first, then secondary and unique indexes | After M5 | Deferred |
 | M6 | Stretch: on-disk copy-on-write B+tree | After M5 | Optional |
 | M7 | Stretch: Raft-based failover | After M6 and the replica (M5+) | Optional |
-| M8 | Stretch: object-store archive and point-in-time recovery | After M5 (needs only M3) | Optional |
-| M9 | Stretch: block device page store | After M6 | Optional |
+| M8 | Stretch: block device page store | After M6 | Optional |
+| M9 | Stretch: object-store archive and point-in-time recovery | After M5 (needs only M3) | Optional |
 | M10 | Stretch: workload features (DAG orchestrator) | After M5 (Watch needs the replica's log stream, M5+) | Optional |
 
 Demo: at the end of M5, after the Web IDE and the metrics. It gets a date when M3 is
@@ -69,8 +69,8 @@ One line per feature. Details and done criteria are in the milestone sections be
 | Secondary and unique indexes, IndexScan | M5+ |
 | On-disk copy-on-write B+tree: 4 KB pages, page cache, safe page reuse | M6 |
 | Raft-based automatic failover | M7 |
-| Object-store archive of WAL segments and checkpoints; point-in-time recovery | M8 |
-| Stage 2 page store on a raw block device (`O_DIRECT`) | M9 |
+| Stage 2 page store on a raw block device (`O_DIRECT`) | M8 |
+| Object-store archive of WAL segments and checkpoints; point-in-time recovery | M9 |
 | Workload features: client Watch, logged DeleteRange, cross-store Batches, prefix grants, service accounts, client contract | M10 |
 | Kubernetes deployment: StatefulSet, fencing (issue 18), see [DEPLOYMENT.md](DEPLOYMENT.md) | After M5 |
 
@@ -78,7 +78,7 @@ One line per feature. Details and done criteria are in the milestone sections be
 
 Sharding · bounded-staleness reads · locking transactions · server-side transaction
 sessions · range (phantom) validation · built-in TLS and client certificates
-(use a proxy) · login by certificate · disk watermarks · PITR (until M8) ·
+(use a proxy) · login by certificate · disk watermarks · PITR (until M9) ·
 foreign keys / table relations · engine per store · multiple databases ·
 renaming stores · in-process (embedded) client · query language and optimizer ·
 buffer manager (until M6).
@@ -631,7 +631,33 @@ Review questions
 
 ---
 
-## M8 — Stretch: object-store archive and point-in-time recovery
+## M8 — Stretch: block device page store
+
+**Goal:** run the Stage 2 page store on a raw block device, without a filesystem in
+between.
+
+**In plain words:** instead of keeping its pages in one big file, Klebase writes them
+straight to a disk device and skips the operating system's cache.
+*Demo:* the same benchmark on a file and on a raw device, with the numbers side by side.
+
+Deliverables
+- [ ] `BlockDevice` interface (4 KiB aligned `ReadAt`/`WriteAt`, `Flush`, `Size`):
+      file-backed (default), raw device with `O_DIRECT` (not on macOS), simulated (torn pages,
+      failed flushes)
+- [ ] Aligned buffer pool; the WAL stays a file
+- [ ] The M6 tests run unchanged on every implementation
+
+Done when
+- The crash-loop test passes on the simulated block device
+- One benchmark compares file-backed and raw, on a named machine
+
+Review questions
+1. What does `O_DIRECT` remove, and what must the database then do itself?
+2. Why does the WAL stay a file?
+
+---
+
+## M9 — Stretch: object-store archive and point-in-time recovery
 
 **Goal:** backups that outlive both nodes, and restoring the database as of any moment
 within the archive.
@@ -658,32 +684,6 @@ Done when
 Review questions
 1. Why can't the live WAL go to object storage?
 2. What is your recovery point objective with this archive, and what sets it?
-
----
-
-## M9 — Stretch: block device page store
-
-**Goal:** run the Stage 2 page store on a raw block device, without a filesystem in
-between.
-
-**In plain words:** instead of keeping its pages in one big file, Klebase writes them
-straight to a disk device and skips the operating system's cache.
-*Demo:* the same benchmark on a file and on a raw device, with the numbers side by side.
-
-Deliverables
-- [ ] `BlockDevice` interface (4 KiB aligned `ReadAt`/`WriteAt`, `Flush`, `Size`):
-      file-backed (default), raw device with `O_DIRECT` (not on macOS), simulated (torn pages,
-      failed flushes)
-- [ ] Aligned buffer pool; the WAL stays a file
-- [ ] The M6 tests run unchanged on every implementation
-
-Done when
-- The crash-loop test passes on the simulated block device
-- One benchmark compares file-backed and raw, on a named machine
-
-Review questions
-1. What does `O_DIRECT` remove, and what must the database then do itself?
-2. Why does the WAL stay a file?
 
 ---
 

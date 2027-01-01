@@ -14,7 +14,7 @@ In: delete old checkpoints and segments, start a checkpoint early when the log i
 let the log start after LSN 1.
 
 Not here:
-- a replica that holds segments back (M5+), and an archive (M8)
+- a replica that holds segments back (M5+), and an archive (M9)
 - a hard limit that stops commits
 
 ## API (Go names are proposals)

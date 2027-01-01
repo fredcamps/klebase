@@ -119,7 +119,7 @@ in the Go SDK), no protection against phantom reads, no foreign keys, a single
 database (stores are the namespace, and cannot be renamed), no
 secondary indexes yet (planned after M5), no built-in TLS (run it behind a
 TLS-terminating proxy), one BFF instance (sessions in memory), no
-point-in-time recovery (planned as a stretch, M8).
+point-in-time recovery (planned as a stretch, M9).
 See "Deliberately not built" in the architecture document for the reasons.
 
 ## Repository layout

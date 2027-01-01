@@ -79,12 +79,12 @@ appends frames at its end and syncs it.
 **Object storage.** Whole objects stored under a key, read and replaced as
 a unit, with no partial writes and no `fsync` (S3, GCS). It cannot hold a
 live WAL.
-*Example:* in the M8 stretch, Klebase copies every finished WAL segment and
+*Example:* in the M9 stretch, Klebase copies every finished WAL segment and
 checkpoint to S3, so it can restore the database as of an earlier time.
 
 **Archive / point-in-time recovery (PITR).** Copies of finished log files and
 checkpoints kept elsewhere, used to rebuild the database as of any moment they
-cover. Planned as the M8 stretch.
+cover. Planned as the M9 stretch.
 *Example:* load the checkpoint from 09:00, then replay the archived log up to
 09:42, the minute before a store was dropped by mistake.
 
@@ -95,7 +95,7 @@ others. The Stage 2 tree (M6) stores 4 KB pages in one file, at page id ×
 4 KB.
 
 **`O_DIRECT`.** A flag (Linux, FreeBSD) that skips the page cache, so writes
-go straight to the device. Klebase does not use it until the M9 stretch
+go straight to the device. Klebase does not use it until the M8 stretch
 (macOS has no `O_DIRECT`), so every write passes through the page cache and
 only `fsync` makes it durable.
 

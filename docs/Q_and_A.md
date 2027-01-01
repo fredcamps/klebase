@@ -872,16 +872,16 @@ covers Go programs and the browser. The cost: auth state on a lagging
 replica is stale, so it refuses user authentication past a lag limit.
 </details>
 
-### 81. Why can't the live WAL go to object storage? (M8, ARCHITECTURE.md › Tier 4)
+### 81. Why can't the live WAL go to object storage? (M9, ARCHITECTURE.md › Tier 4)
 <details><summary>Answer</summary>
 
 The WAL needs small appends and `fsync` before every acknowledgement. Object
 storage replaces whole objects and has no `fsync`; one Put per commit would
 cost tens of milliseconds and many requests. So the live WAL stays on block
-storage, and only finished segments and checkpoints are archived (M8).
+storage, and only finished segments and checkpoints are archived (M9).
 </details>
 
-### 82. What is the recovery point objective with the archive, and what sets it? (M8)
+### 82. What is the recovery point objective with the archive, and what sets it? (M9)
 <details><summary>Answer</summary>
 
 The recovery point objective (RPO) is how much committed data a restore can
@@ -892,7 +892,7 @@ time-based rotation (close a segment after N seconds) would bound the RPO
 by time. The replica, if alive, still holds the newer frames.
 </details>
 
-### 83. What does `O_DIRECT` remove, and what must the database then do itself? (M9)
+### 83. What does `O_DIRECT` remove, and what must the database then do itself? (M8)
 <details><summary>Answer</summary>
 
 It removes the OS page cache from the path: no double caching and no
@@ -903,7 +903,7 @@ durable; a flush is still needed for the drive's cache. Linux and FreeBSD
 have it; macOS does not (it has `F_NOCACHE` instead).
 </details>
 
-### 84. Why does the WAL stay a file in M9? (M9)
+### 84. Why does the WAL stay a file in M8? (M8)
 <details><summary>Answer</summary>
 
 The WAL is small sequential appends with an fsync per group, which the
@@ -922,9 +922,8 @@ The on-disk copy-on-write tree (M6), to remove the memory limit, then Raft
 failover (M7) to remove manual promote and split-brain risk. M6 keeps the
 engine interface, so the M2–M4b tests run unchanged; M7 changes the
 sequencer and replica tests (validation moves to apply time) and needs a
-third node, because a majority of two is both. Then an object-store
-archive with point-in-time recovery (M8), and a raw block device page store
-(M9).
+third node, because a majority of two is both. Then a raw block device page
+store (M8), and an object-store archive with point-in-time recovery (M9).
 </details>
 
 ### 86. Why a key-value store, and not a row-based data layout? (ARCHITECTURE.md › Not built)

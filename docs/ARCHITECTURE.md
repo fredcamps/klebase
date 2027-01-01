@@ -302,7 +302,7 @@ terms `catalog` sits below the sequencer.
    recovery manager      redo-only: wal (checksums, torn tail) · checkpoint · mvcc.Apply ·
                          node (startup order)
    files                 WAL segments and checkpoints, through internal/sim's FS; later an
-                         object-store archive (M8) and a raw block device (M9)
+                         object-store archive (M9) and a raw block device (M8)
         │
         ▼
    internal/sim: the disk, clock and network, real or simulated; pkg/simrand: randomness (public,
@@ -712,10 +712,10 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
   checkpoint that started before T has finished (the lease registry decides), because on
   disk, unlike in memory, a freed page is overwritten.
 
-  Future storage backends (stretch; M8 needs only M3, M9 needs M6; each behind an
+  Future storage backends (stretch; M9 needs only M3, M8 needs M6; each behind an
   interface with a real and a simulated implementation, so the crash tests cover it;
   open points in known issue 32)
-   • M8 object storage (archive, never the live WAL): ObjectStore = Put · Get · List ·
+   • M9 object storage (archive, never the live WAL): ObjectStore = Put · Get · List ·
      Delete on whole objects; a successful Put is durable, there is no fsync and no partial
      write. Implementations: local directory, S3-compatible (new dependency, ask first),
      simulated (failed Puts, slow listing)
@@ -725,7 +725,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
        replay archived segments up to the last frame with commit_unix_ms ≤ T
      - a new replica can bootstrap from the archive instead of the primary
      - the live WAL stays on block storage: it needs fsync and appends
-   • M9 block device (the Stage 2 page store without a filesystem): BlockDevice =
+   • M8 block device (the Stage 2 page store without a filesystem): BlockDevice =
      ReadAt · WriteAt (4 KiB aligned) · Flush · Size. Implementations: file-backed (the M6
      default), raw device with O_DIRECT (Linux and FreeBSD; macOS has F_NOCACHE),
      simulated (torn pages, failed flushes)
@@ -774,7 +774,7 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
   automatic failover before M7 · sharding · BOUNDED staleness reads · locking (pessimistic)
   transactions · server-side transaction sessions · range (phantom) validation ·
   built-in TLS and client certificates (use a proxy) · login by certificate ·
-  disk watermarks · PITR (until M8) · foreign keys / table relations · engine per store ·
+  disk watermarks · PITR (until M9) · foreign keys / table relations · engine per store ·
   multiple databases · renaming stores · in-process (embedded) client · query language
   and optimizer · buffer manager (until M6)
 ====================================================================================================
@@ -886,7 +886,7 @@ at the root skips nested modules. The web app (`web/`) is generated from `bff.v1
 | Range (phantom) validation | Costs only the Batches that ask for it, but needs a range-searchable group overlay; phantoms are documented instead. Today: a guard key. Later option: check the range against the keys of recent commits (specs/conditions.md, C-D4) |
 | Built-in TLS, client certificates, login by certificate | A TLS-terminating proxy or sidecar does it better (including certificate reload) and keeps "clone, run one command"; revocation (CRL/OCSP) would have to be built |
 | Disk watermarks | A full disk is a simulated fault; graceful degradation is out of scope |
-| PITR | Needs WAL archiving beyond retention; planned as the M8 stretch (object-store archive) |
+| PITR | Needs WAL archiving beyond retention; planned as the M9 stretch (object-store archive) |
 | Foreign keys | Belong in a client layer; restricting deletes needs range validation |
 | Engine per store | One engine keeps MVCC, GC and checkpoints the same everywhere |
 | Multiple databases | Stores already give namespaces; `db_id` stays in the key format, so databases can come later without a migration |
@@ -933,7 +933,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 29 | The node's per-address Login limit sees every BFF user as one address, so one attacker locks out all BFF logins; a per-user lockout lets anyone lock out `admin`; behind an Ingress the BFF's own per-IP limits see every user as the proxy's address, or trust a spoofable `X-Forwarded-For` | M4b / M5 | On the node: a cap on concurrent PBKDF2 checks and a per-user delay, never a lockout; per-IP limits stay in the BFF, which trusts `X-Forwarded-For` only from a configured proxy |
 | 30 | Replica GC and drop sweeps have no runner: maintenance tasks live in `sequencer`, which `replica` may not import, so a replica either grows without bound or breaks the dependency rule | M5+ | Move the task steps into `mvcc`, or let `server` drive one shared task runner on both roles |
 | 31 | No package owns a node's lifecycle: startup recovery (checkpoint + WAL replay), the checkpoint writer and WAL retention need `wal`, `mvcc`, `checkpoint` and the sequencer, and only `server` may combine them | M3 | A small `internal/node` (imports `wal`, `mvcc`, `checkpoint`, `sequencer`, `internal/sim`) that `server` wraps; it also runs row 30's tasks |
-| 32 | The M8 archive is underspecified: with the object store down, retention can never delete a segment, so the WAL grows without a cap; `internal/sim` is standard library only, so an S3 implementation cannot live there; after a promote the archive holds two histories for the same LSNs | M8 | Cap local WAL at `max_wal_bytes` and stop accepting writes past it (never delete unarchived data); the `ObjectStore` interface and its local and simulated versions in `internal/sim`, the S3 adapter in its own package; object names carry the timeline, and restore follows one timeline history |
+| 32 | The M9 archive is underspecified: with the object store down, retention can never delete a segment, so the WAL grows without a cap; `internal/sim` is standard library only, so an S3 implementation cannot live there; after a promote the archive holds two histories for the same LSNs | M9 | Cap local WAL at `max_wal_bytes` and stop accepting writes past it (never delete unarchived data); the `ObjectStore` interface and its local and simulated versions in `internal/sim`, the S3 adapter in its own package; object names carry the timeline, and restore follows one timeline history |
 | 33 | Replication RPCs (WatchWAL, FetchCheckpoint, AckWAL) share the client port, so an Ingress to the primary exposes them; the replica sends its static token to whatever answers `primary_addr` | M5+ | A second listener for ops RPCs, never behind the Ingress; the primary proves itself (mutual TLS or a challenge) before the replica sends its token |
 | 34 | `--reseed` "acts once" has no durable record, and one StatefulSet args list serves both pods: a flag left in place lets a healthy replica wipe itself when a primary returns on an empty disk | M5+ | A one-shot marker file in the data directory naming the history it may discard, deleted after use; the flag alone does nothing |
 | 35 | Clients, the replica link and `/health` share one port and one 1,000-connection cap with no per-caller quota: idle unauthenticated connections block WatchWAL and fail liveness | M4a | Reserved capacity for ops RPCs and probes (row 33's listener); read-header and idle timeouts; per-address caps |
