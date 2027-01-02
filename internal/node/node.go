@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fredcamps/klebase/internal/catalog"
 	"github.com/fredcamps/klebase/internal/checkpoint"
 	"github.com/fredcamps/klebase/internal/engine"
 	"github.com/fredcamps/klebase/internal/mvcc"
@@ -163,12 +164,13 @@ func cleanUp(fsys sim.FS, floor uint64) error {
 	return fsys.SyncDir()
 }
 
-// Submit commits b and returns its LSN, as sequencer.Submit does. Only the node itself writes
-// to db 0 and removes stores: in b or conds that is sequencer.ErrInvalid (catalog spec, CT6).
+// Submit commits b and returns its LSN, as sequencer.Submit does. A client can use only
+// catalog.UserDB and cannot remove a store; otherwise it gets sequencer.ErrInvalid (catalog
+// spec, CT6).
 func (n *Node) Submit(ctx context.Context, b record.Batch, conds ...sequencer.Condition) (uint64, error) {
-	if slices.ContainsFunc(b.Ops, func(op record.Op) bool { return op.DBID == 0 || op.Type == record.OpRemoveStore }) ||
-		slices.ContainsFunc(conds, func(c sequencer.Condition) bool { return c.DBID == 0 }) {
-		return 0, fmt.Errorf("%w: only the node writes to db 0 and removes stores", sequencer.ErrInvalid)
+	if slices.ContainsFunc(b.Ops, func(op record.Op) bool { return op.DBID != catalog.UserDB || op.Type == record.OpRemoveStore }) ||
+		slices.ContainsFunc(conds, func(c sequencer.Condition) bool { return c.DBID != catalog.UserDB }) {
+		return 0, fmt.Errorf("%w: a client can use only db 1, and cannot remove a store", sequencer.ErrInvalid)
 	}
 	return n.seq.Submit(ctx, b, conds...)
 }

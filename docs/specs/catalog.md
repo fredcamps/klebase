@@ -81,8 +81,8 @@ Create and drop
   A missing name is `ErrNotFound`.
 - CT5. When a condition of CT3 or CT4 is false, the node reads again and retries. After
   `ErrUnknown` it does not retry: the batch may be saved.
-- CT6. `Node.Submit` refuses db 0, in writes and in conditions, and `RemoveStore`, with
-  `ErrInvalid`. Only the node itself writes the catalog and removes stores.
+- CT6. `Node.Submit` refuses every db except 1, in writes and in conditions, and
+  `RemoveStore`, with `ErrInvalid`. Only the node itself writes the catalog and removes stores.
 
 Commit
 - CT7. The sequencer checks every store of db 1 in a batch, in its writes and conditions:
@@ -118,7 +118,7 @@ Removing the data
 3. Many goroutines create stores at once: different names all succeed with different ids, and
    of one name exactly one succeeds (CT3, CT5).
 4. A write to an unknown and to a dropped store is `ErrNotFound`. In one group, a batch after
-   the drop is refused and the one before it commits (CT7). Db 0 is refused (CT6).
+   the drop is refused and the one before it commits (CT7). Db 0 and db 2 are refused (CT6).
 5. Read at L, drop, create again: a commit with UnmodifiedSince(L) is `ErrAborted` (CT8).
 6. After a drop, no entry of the store is left, also newer than the horizon or from the same
    group, and the stores next to it do not change. An older snapshot still reads everything
