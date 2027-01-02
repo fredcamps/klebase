@@ -424,10 +424,15 @@ as of that moment.
 **Snapshot isolation.** Every transaction reads from one snapshot, so it never
 sees half of another transaction's changes.
 
-**Retention / `gc_horizon`.** How far back time travel goes. Versions older
-than the horizon may be deleted; reading below it returns `OUT_OF_RANGE`.
-*Example:* with 10 minutes of retention, a read of 15 minutes ago fails
-with `OUT_OF_RANGE`.
+**Horizon / `gc_horizon`.** The oldest LSN you can still read. Reading below
+it returns `OUT_OF_RANGE` (`mvcc.ErrTooOld` in the code), because GC may have
+deleted versions that the read needs. It only moves forward.
+*Example:* with the horizon at 250, a read at 250 works and a read at 249
+fails.
+
+**Retention.** How long history is kept: 10 minutes. It decides when the
+horizon moves.
+*Example:* a read of 15 minutes ago fails with `OUT_OF_RANGE`.
 
 **GC (garbage collection of versions).** Deleting versions nobody can read
 any more: everything older than the newest version at or below the horizon.
