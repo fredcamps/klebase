@@ -141,7 +141,7 @@ Response:
 #### Flow 2: logging in from a Go program
 
 ```go
-conn, err := client.Dial(ctx, "klebase-0.klebase:7070")
+conn, err := client.Dial("klebase-0.klebase:7070")
 sess, err := conn.Login(ctx, "ana", password) // Login RPC, same checks as step 4
 defer sess.Close()                            // forgets the token here; no RPC
 ```
@@ -160,7 +160,7 @@ defer sess.Close()                            // forgets the token here; no RPC
 ```text
 1  Browser ── Records.Load{store, keys, read_at?} + cookie ──▶ BFF
 2  BFF        cookie → session; Origin and Connect protocol header checks
-3  BFF ── sess.Get(store, key, read_at) for each key ──▶ pkg/client ── Get RPC ──▶ node
+3  BFF ── sess.Store(store).Get(key, read_at) for each key ──▶ pkg/client ── Get RPC ──▶ node
 4  Klebase    token valid? grant READ on store? one snapshot; newest version ≤ read_at
 ```
 `Records.Load`, response:
@@ -174,7 +174,7 @@ answer's `read_lsn` to the following Gets.
 `Records.Save`, request:
 ```text
 1  Browser ── Records.Save{store, edits, read_lsn} + cookie ──▶ BFF
-2  BFF        tx := sess.Begin(read_lsn); tx.Put(...) for every edit
+2  BFF        tx := sess.Store(store).Begin(read_lsn); tx.Put(...) for every edit
 3  BFF ── tx.Commit() ──▶ pkg/client ── Batch RPC with unmodified_since(read_lsn) ──▶ primary
 4  primary    grant WRITE? sequencer checks committed state ∪ group overlay; one WAL
               frame + fsync; apply; publish
@@ -192,8 +192,9 @@ primary's `advertise_addr`, and `pkg/client` sends it there once.
 #### Flow 4: a Go program, without the BFF
 
 ```go
-tok, err := sess.Put(ctx, "users", "user:42", "Ana") // Batch RPC → primary
-v, err := sess.Get(ctx, "users", "user:42")          // any node, AT_LEAST(tok)
+users := sess.Store("users")
+tok, err := users.Put(ctx, "user:42", "Ana") // Batch RPC → primary
+v, err := users.Get(ctx, "user:42")          // any node, AT_LEAST(tok)
 ```
 Request and response:
 ```text

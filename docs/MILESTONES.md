@@ -430,7 +430,7 @@ Part 1: one thin path
 - [x] `internal/server`: CreateStore, Batch and Get, with the fixed limits, on HTTP/1.1 and h2c
 - [x] `cmd/klebase`: config file with `data_dir` and `listen` (no flags), open, listen on loopback only,
       stop on SIGINT and SIGTERM
-- [ ] `pkg/client`: `Conn` and `Session` with CreateStore, Put, Update and Get
+- [x] `pkg/client`: `Conn`, `Session` with CreateStore, and `Store` with Put, Update and Get
 - [ ] Smoke test: write, `kill -9`, start again, read
 
 Part 2: errors and time

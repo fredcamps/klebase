@@ -18,14 +18,16 @@ has CreateStore, Batch and Get; part 3 adds DropStore, ListStores and RangeScan;
 Status and Health. In GetResponse, version 0 means that the key does not exist (mvcc.md, V4).
 
 ```go
-// in pkg/client (Go names are proposals)
+// in pkg/client (Go names of later parts are proposals)
 func Dial(addr string) (*Conn, error)
+func (c *Conn) Close() error
 func (c *Conn) Session() *Session // M4b: Login returns it
 func (s *Session) CreateStore(ctx context.Context, name string) error
-func (s *Session) Put(ctx context.Context, store string, key, value []byte) (version uint64, err error)
-func (s *Session) Insert(ctx context.Context, store string, key, value []byte) (version uint64, err error)
-func (s *Session) Update(ctx context.Context, store string, key, value []byte) (version uint64, err error)
-func (s *Session) Get(ctx context.Context, store string, key []byte) (Record, error)
+func (s *Session) Store(name string) *Store // does not contact the node
+func (s *Store) Put(ctx context.Context, key, value []byte) (version uint64, err error)
+func (s *Store) Insert(ctx context.Context, key, value []byte) (version uint64, err error)
+func (s *Store) Update(ctx context.Context, key, value []byte) (version uint64, err error)
+func (s *Store) Get(ctx context.Context, key []byte) (Record, error)
 ```
 
 ## Rules
@@ -44,7 +46,8 @@ Requests
   | Insert | `must_not_exist` | `ErrKeyExists` |
   | Update | `must_exist` | `ErrKeyNotFound` |
 
-  A store that does not exist is another error, `ErrStoreNotFound`.
+  Get of a missing key is `ErrKeyNotFound` too. A store that does not exist is another error,
+  `ErrStoreNotFound`; CreateStore with a used name is `ErrStoreExists`.
 - A4. `must_exist` needs a live value as the newest version, in the saved data or earlier in the
   same group. Update replaces the whole value; to save only over a version that was read, use
   `expected_version`.
@@ -157,6 +160,10 @@ Parts 3 to 5 get their criteria before their code. Part 4 includes oracle check 
   feature that needs them. No flag overrides the file: one place says how a node runs.
 - A-D9 (2027-01-02): a missing `data_dir` is an error. To create it would turn a typing mistake
   or a missing disk into an empty database. An empty directory still starts a new one.
+- A-D10 (2027-01-02): Dial does not contact the node, so a program can start before it. The first
+  call returns the error.
+- A-D11 (2027-01-02): a program chooses the store once, with `Session.Store`, and not in each
+  call. One batch covers one store, and the types show it.
 
 ## Open, decided with their part
 

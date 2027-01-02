@@ -9,8 +9,9 @@ asynchronous read replica, all tested by deterministic crash simulation.
 > the tree with old versions, the sequencer with group commit and conditions,
 > checkpoints, with old log files deleted, and garbage collection of old
 > versions, and stores that can be created and dropped. In progress: the
-> server, which can create stores, write batches and read keys, only on localhost.
-> Not built yet: the SDK, users, the replica and the web UI. See [milestones](docs/MILESTONES.md).
+> server, only on localhost, and the Go SDK, which can create stores, put, update
+> and get. Not built yet: transactions over the network, users, the replica and the
+> web UI. See [milestones](docs/MILESTONES.md).
 
 ## Why this exists
 
