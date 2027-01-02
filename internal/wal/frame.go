@@ -22,11 +22,15 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
 // frameCRC returns crc32c(segID ‖ len ‖ body) without allocating.
 func frameCRC(segID uint64, body []byte) uint32 {
+	return crc32.Update(prefixCRC(segID, uint32(len(body))), castagnoli, body)
+}
+
+// prefixCRC returns crc32c(segID ‖ n), the part of a frame's CRC before the body.
+func prefixCRC(segID uint64, n uint32) uint32 {
 	var prefix [12]byte
 	binary.BigEndian.PutUint64(prefix[:8], segID)
-	binary.BigEndian.PutUint32(prefix[8:], uint32(len(body)))
-	crc := crc32.Update(0, castagnoli, prefix[:])
-	return crc32.Update(crc, castagnoli, body)
+	binary.BigEndian.PutUint32(prefix[8:], n)
+	return crc32.Update(0, castagnoli, prefix[:])
 }
 
 // appendFrame appends the frame [len | crc | body] of body to dst, CRC'd with the

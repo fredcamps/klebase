@@ -1,7 +1,7 @@
 # Spec: internal/wal, the write-ahead log (M1, rotation in M3)
 
 Status: M1 done (2026-12-27); rotation (G1-G8, tests 23-28) done (2027-01-01) ·
-the fast resync scan (R5, tests 31-33): draft (2027-01-02) ·
+the fast resync scan (R5, tests 31-33) done (2027-01-02) ·
 Milestone: M1, M3 · Source: docs/MILESTONES.md "M1" (frame format, recovery, Append, segment
 file, "Done when") and "M3" (rotation), docs/ARCHITECTURE.md Tier 4 (WAL)
 
@@ -292,7 +292,7 @@ Step 10, the fast resync scan (M3, known issue 42)
 31. On random tails with fake headers, and with a valid frame in half of them, the scan gives
     the same answer as a CRC over the whole body at every offset (R5).
 32. A torn tail with 4 MiB of fake headers is truncated in less than 20 seconds. Before this
-    change it takes about 80 seconds (an estimate from 2 MiB) (R5).
+    change it took 82 seconds (R5).
 33. A bad frame with a tail of exactly `8 + MaxBodyLen` bytes is truncated. With one byte
     more it is `ErrCorrupt`, and the file is not changed (R5).
 

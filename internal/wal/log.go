@@ -150,6 +150,10 @@ func (l *Log) recoverSegment(f sim.File, name string, last bool) ([]record.Group
 			return nil, fmt.Errorf("bad frame at offset %d, not in the last segment: %w", off, ErrCorrupt)
 		}
 		if !ok {
+			if left := len(buf) - off; left > frameHeaderLen+record.MaxBodyLen {
+				return nil, fmt.Errorf("%d bytes after a bad frame at %d, more than one torn frame: %w",
+					left, off, ErrCorrupt)
+			}
 			if p, found := validFrameAfter(buf, off+1, h); found {
 				return nil, fmt.Errorf("valid frame at offset %d after a bad frame at %d: %w",
 					p, off, ErrCorrupt)
@@ -195,8 +199,10 @@ func (l *Log) recoverSegment(f sim.File, name string, last bool) ([]record.Group
 // offset from start on. An offset is a candidate only if its len fits in the
 // limit and in the bytes left and, unless len = 0, the byte after the prefix is
 // the segment's fmt; only candidates get a CRC check. The segment_id in the CRC
-// means bytes from another segment never pass.
+// means bytes from another segment pass only by chance (R11). Stored values can hold
+// any number of candidates, so a check must not read the whole body.
 func validFrameAfter(buf []byte, start int, h header) (int, bool) {
+	partial := newPartialCRCs(buf)
 	for p := start; len(buf)-p >= frameHeaderLen; p++ {
 		n := binary.BigEndian.Uint32(buf[p:])
 		if n > record.MaxBodyLen || int(n) > len(buf)-p-frameHeaderLen {
@@ -205,7 +211,9 @@ func validFrameAfter(buf []byte, start int, h header) (int, bool) {
 		if n > 0 && buf[p+frameHeaderLen] != h.fmt {
 			continue
 		}
-		if _, _, ok := readFrame(buf, p, h.segID); ok {
+		body := p + frameHeaderLen
+		crc := partial.update(prefixCRC(h.segID, n), body, body+int(n))
+		if crc == binary.BigEndian.Uint32(buf[p+4:]) {
 			return p, true
 		}
 	}
