@@ -315,14 +315,15 @@ func TestFailedLookupStopsTheSequencer(t *testing.T) {
 }
 
 // GC spec test 7 (GC13): after GC removed a delete, UnmodifiedSince from before it must not
-// pass. Only that batch is refused, and the other two checks still give the right answer.
+// pass. Only that batch is refused, and the other two checks still give the right answer,
+// also for a live version from before the horizon (known issue 15).
 func TestConditionsBelowTheHorizon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		s, db := open(t, mem)
-		mustSubmit(t, s, put("k", "1"))    // LSN 1
-		mustSubmit(t, s, del("k"))         // LSN 2
-		mustSubmit(t, s, put("live", "3")) // LSN 3
+		mustSubmit(t, s, put("live", "1")) // LSN 1
+		mustSubmit(t, s, put("k", "2"))    // LSN 2
+		mustSubmit(t, s, del("k"))         // LSN 3
 		after(t, db, 11*time.Minute, 4, 3)
 		wantEntries(t, db, 1) // nothing of k is left
 
@@ -333,8 +334,8 @@ func TestConditionsBelowTheHorizon(t *testing.T) {
 			{when(sequencer.UnmodifiedSince, "k", 1), mvcc.ErrTooOld},
 			{when(sequencer.UnmodifiedSince, "k", 2), mvcc.ErrTooOld},
 			{when(sequencer.UnmodifiedSince, "k", 3), nil},
-			{when(sequencer.ExpectedVersion, "k", 1), sequencer.ErrAborted},
-			{when(sequencer.ExpectedVersion, "live", 3), nil},
+			{when(sequencer.ExpectedVersion, "k", 2), sequencer.ErrAborted},
+			{when(sequencer.ExpectedVersion, "live", 1), nil},
 			{when(sequencer.MustNotExist, "k", 0), nil},
 		} {
 			_, err := s.Submit(t.Context(), put("other", "v"), tc.cond)

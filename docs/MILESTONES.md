@@ -358,7 +358,7 @@ Deliverables
 - [x] Add the `SetHorizon` WAL op (type 3, reserved since M1): encode, decode, validate
       (zero ids, alone in its batch); `mvcc.Apply` publishes its horizon and errors on one
       that goes backwards or exceeds its batch's LSN
-- [ ] Reads below a snapshot's `gc_horizon` return `OUT_OF_RANGE`
+- [x] Reads below a snapshot's `gc_horizon` return `OUT_OF_RANGE`
 - [x] MemFS failed-fsync model: after a failed Sync the written bytes stay readable but are
       no longer dirty (a later Sync persists nothing; a rewrite makes them dirty again;
       rewriting a synced byte with the same value leaves it synced); after a crash they
@@ -378,7 +378,7 @@ Deliverables
       `ErrCorrupt`); a crash or failed Sync during rotation is recovered; lifts the M1
       single-segment rule (the name-equals-header rule stays)
 - [x] WAL retention with `max_wal_bytes` (checkpoint LSN is a hard floor); 1 GiB, a constant
-- [ ] Resolve known design issues 1, 2 (db 0 codec only), 4, 6, 7, 15–17, 27, 31, 41, 42, 44, 45, 52, 54 and 56 in ARCHITECTURE.md before coding
+- [x] Resolve known design issues 1, 2 (db 0 codec only), 4, 6, 7, 15–17, 27, 31, 41, 42, 44, 45, 52, 54 and 56 in ARCHITECTURE.md before coding
       (issue 15: OUT_OF_RANGE for L < gc_horizon covers only `unmodified_since`; tests:
       a live newest version with begin_lsn < gc_horizon passes `expected_version`; a key
       whose tombstone GC dropped fails `expected_version` (ABORTED) and passes
