@@ -9,7 +9,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/fredcamps/klebase/internal/btree"
 	"github.com/fredcamps/klebase/internal/engine"
 	"github.com/fredcamps/klebase/internal/keys"
 	"github.com/fredcamps/klebase/internal/mvcc"
@@ -282,7 +281,7 @@ func TestCounterLosesNoUpdate(t *testing.T) {
 // Spec C6: if the state cannot be read, nothing is written and the sequencer stops.
 func TestFailedLookupStopsTheSequencer(t *testing.T) {
 	damaged := engine.Mutation{Key: keys.AppendPrimary(nil, 1, 1, []byte("a"), 0), Value: []byte{0x02}}
-	tree, err := btree.Empty().Apply([]engine.Mutation{damaged})
+	tree, err := withStores(t).Apply([]engine.Mutation{damaged})
 	if err != nil {
 		t.Fatal(err)
 	}

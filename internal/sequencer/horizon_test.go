@@ -6,7 +6,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/fredcamps/klebase/internal/btree"
 	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/sequencer"
 	"github.com/fredcamps/klebase/internal/sim"
@@ -76,7 +75,7 @@ func TestHorizonIgnoresTheWallClock(t *testing.T) {
 				}
 				return now
 			}
-			db := mvcc.New(btree.Empty())
+			db := mvcc.New(withStores(t))
 			s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), wall, wal.MaxSegmentLen, keep, db)
 			if err != nil {
 				t.Fatal(err)
@@ -96,7 +95,7 @@ func TestHorizonIgnoresTheWallClock(t *testing.T) {
 func TestFailedHorizonStopsTheSequencer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
-		db := mvcc.New(btree.Empty())
+		db := mvcc.New(withStores(t))
 		s, err := sequencer.Open(mem, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
 		if err != nil {
 			t.Fatal(err)

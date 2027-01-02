@@ -56,11 +56,12 @@ func TestOpenKeepsTenMinutes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		createStore(t, n, "test", 1) // LSN 1
 		commit(t, n, 1)
 		for _, step := range []struct {
 			wait    time.Duration
 			horizon uint64
-		}{{10*time.Minute + time.Second, 0}, {10 * time.Second, 1}} {
+		}{{10*time.Minute + time.Second, 0}, {10 * time.Second, 2}} {
 			sleep(step.wait)
 			if got := n.Snapshot().GCHorizon(); got != step.horizon {
 				t.Errorf("horizon %d, want %d", got, step.horizon)
@@ -76,11 +77,12 @@ func TestSamplesSurviveARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		n, _ := start(t, mem)
+		createStore(t, n, "test", 1) // LSN 1
 		for range 5 {
 			commit(t, n, 2)
 			sleep(1500 * time.Millisecond)
 		}
-		for _, checkpoints := range [][]uint64{nil, {10}} {
+		for _, checkpoints := range [][]uint64{nil, {11}} {
 			wantList(t, mem, checkpoints...)
 			want := n.Snapshot().Samples()
 			if len(want) < 5 {

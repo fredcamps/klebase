@@ -36,6 +36,7 @@ func TestStoppedSequencerIsReported(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				createStore(t, n, "test", 1) // LSN 1
 				commit(t, n, 1)
 				mem.SetFaults(sim.FailNth(sim.OpSync, 1))
 				fail(t, n)
@@ -48,7 +49,7 @@ func TestStoppedSequencerIsReported(t *testing.T) {
 				if _, err := n.Submit(t.Context(), put("late")); !errors.Is(err, sequencer.ErrStopped) {
 					t.Errorf("submit after the failure = %v, want ErrStopped", err)
 				}
-				if _, ok, err := n.Snapshot().Get(t.Context(), 1, 1, []byte("k"), 1); !ok || err != nil {
+				if _, ok, err := n.Snapshot().Get(t.Context(), 1, 1, []byte("k"), 2); !ok || err != nil {
 					t.Errorf("read after the failure = %v, %v; want the value", ok, err)
 				}
 				if err := n.Close(); name == "commit" && err != nil {

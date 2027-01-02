@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fredcamps/klebase/internal/btree"
 	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
@@ -63,7 +62,7 @@ func writeLog(t *testing.T, fsys sim.FS, sizes ...int) {
 // from the ones in the log, to show where a value comes from.
 func checkpointAt(t *testing.T, lsn int) *mvcc.DB {
 	t.Helper()
-	db := mvcc.New(btree.Empty())
+	db := mvcc.New(withStores(t))
 	for i := range lsn {
 		if err := db.Apply(record.Group{FirstLSN: uint64(i + 1), Batches: []record.Batch{put("k", "checkpoint")}}); err != nil {
 			t.Fatal(err)

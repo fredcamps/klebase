@@ -10,15 +10,15 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/fredcamps/klebase/internal/btree"
 	"github.com/fredcamps/klebase/internal/engine"
+	"github.com/fredcamps/klebase/internal/keys"
 	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/sequencer"
 	"github.com/fredcamps/klebase/internal/sim"
 	"github.com/fredcamps/klebase/internal/wal"
 )
 
-// wantEntries checks how many versions db holds.
+// wantEntries checks how many versions the stores of db 1 hold.
 func wantEntries(t *testing.T, db *mvcc.DB, want int) {
 	t.Helper()
 	snap := db.Snapshot()
@@ -26,7 +26,13 @@ func wantEntries(t *testing.T, db *mvcc.DB, want int) {
 	got := 0
 	it := snap.Entries(t.Context())
 	for it.Next() {
-		got++
+		p, err := keys.ParsePrimary(it.Key())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.DB == 1 {
+			got++
+		}
 	}
 	if it.Err() != nil || got != want {
 		t.Errorf("%d versions, %v; want %d", got, it.Err(), want)
@@ -89,7 +95,7 @@ func (s slowTree) Seek(ctx context.Context, key []byte) engine.Iterator {
 // 16 steps.
 func openSlow(t *testing.T, mem *sim.MemFS, fail *atomic.Bool) (*sequencer.Sequencer, *mvcc.DB) {
 	t.Helper()
-	db := mvcc.New(slowTree{btree.Empty(), fail})
+	db := mvcc.New(slowTree{withStores(t), fail})
 	s, err := sequencer.Open(mem, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
 	if err != nil {
 		t.Fatal(err)

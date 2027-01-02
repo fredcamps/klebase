@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/fredcamps/klebase/internal/btree"
+	"github.com/fredcamps/klebase/internal/catalog"
 	"github.com/fredcamps/klebase/internal/checkpoint"
 	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/node"
@@ -37,7 +38,8 @@ func put(value string) record.Batch {
 	}}
 }
 
-// newDir returns a directory with five commits in the log and checkpoints at LSN 2 and 4.
+// newDir returns a directory with a new store at LSN 1, five commits in the log after it, and
+// checkpoints at LSN 3 and 5.
 // Each source has its own values, to show where a read value comes from.
 func newDir(t *testing.T) *sim.MemFS {
 	t.Helper()
@@ -46,6 +48,7 @@ func newDir(t *testing.T) *sim.MemFS {
 	if err != nil {
 		t.Fatal(err)
 	}
+	createStore(t, n, "test", 1)
 	for range 5 {
 		if _, err := n.Submit(t.Context(), put("log")); err != nil {
 			t.Fatal(err)
@@ -54,10 +57,17 @@ func newDir(t *testing.T) *sim.MemFS {
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for lsn, value := range map[uint64]string{2: "older", 4: "newer"} {
+	for lsn, value := range map[uint64]string{3: "older", 5: "newer"} {
 		db := mvcc.New(btree.Empty())
+		b, _, err := catalog.Create(t.Context(), db.Snapshot(), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
 		for i := range lsn {
-			if err := db.Apply(record.Group{FirstLSN: i + 1, Batches: []record.Batch{put(value)}}); err != nil {
+			if i > 0 {
+				b = put(value)
+			}
+			if err := db.Apply(record.Group{FirstLSN: i + 1, Batches: []record.Batch{b}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -86,11 +96,11 @@ func damage(t *testing.T, mem *sim.MemFS, name string) {
 func TestOpenUsesTheNewestGoodCheckpoint(t *testing.T) {
 	for name, tc := range map[string]struct {
 		damaged []uint64
-		want    []string // the value at LSN 1, 2, …
+		want    []string // the value at LSN 2, 3, …
 	}{
 		"both good":      {nil, []string{"newer", "newer", "newer", "newer", "log"}},
-		"newest damaged": {[]uint64{4}, []string{"older", "older", "log", "log", "log"}},
-		"all damaged":    {[]uint64{4, 2}, []string{"log", "log", "log", "log", "log"}},
+		"newest damaged": {[]uint64{5}, []string{"older", "older", "log", "log", "log"}},
+		"all damaged":    {[]uint64{5, 3}, []string{"log", "log", "log", "log", "log"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mem := newDir(t)
@@ -101,15 +111,15 @@ func TestOpenUsesTheNewestGoodCheckpoint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if lsn, err := n.Submit(t.Context(), put("new")); err != nil || lsn != 6 {
-				t.Errorf("submit = %d, %v; want LSN 6", lsn, err)
+			if lsn, err := n.Submit(t.Context(), put("new")); err != nil || lsn != 7 {
+				t.Errorf("submit = %d, %v; want LSN 7", lsn, err)
 			}
 			s := n.Snapshot()
 			defer s.Release()
 			for i, want := range append(tc.want, "new") {
-				got, ok, err := s.Get(t.Context(), 1, 1, []byte("k"), uint64(i+1))
+				got, ok, err := s.Get(t.Context(), 1, 1, []byte("k"), uint64(i+2))
 				if string(got) != want || !ok || err != nil {
-					t.Errorf("value at LSN %d = %q, %v, %v; want %q", i+1, got, ok, err, want)
+					t.Errorf("value at LSN %d = %q, %v, %v; want %q", i+2, got, ok, err, want)
 				}
 			}
 			if strings.Count(reports, "\n") != len(tc.damaged) {
@@ -157,7 +167,7 @@ func TestOpenRefusesAShortLog(t *testing.T) {
 		t.Run(fmt.Sprintf("damaged checkpoint %v", damaged), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				mem := newDir(t)
-				damage(t, mem, walName) // cuts LSN 5, which no checkpoint has
+				damage(t, mem, walName) // cuts LSN 6, which no checkpoint has
 				n, _, err := open(mem)
 				if err != nil {
 					t.Fatalf("a log that ends at the checkpoint: %v", err)
@@ -165,9 +175,9 @@ func TestOpenRefusesAShortLog(t *testing.T) {
 				if err := n.Close(); err != nil {
 					t.Fatal(err)
 				}
-				damage(t, mem, walName) // cuts LSN 4
+				damage(t, mem, walName) // cuts LSN 5
 				if damaged {
-					damage(t, mem, ckptName(4))
+					damage(t, mem, ckptName(5))
 				}
 				for range 2 {
 					if n, _, err := open(mem); n != nil || !errors.Is(err, wal.ErrCorrupt) {

@@ -78,34 +78,35 @@ func TestCleanUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		n, _ := startSmall(t, mem)
+		createStore(t, n, "test", 1) // LSN 1
 		work(t, n, 4)
 		sleep(5 * time.Minute)
-		wantFiles(t, mem, []uint64{4}, []uint64{1, 3})
+		wantFiles(t, mem, []uint64{5}, []uint64{1, 4})
 
 		work(t, n, 4)
 		mem.SetFaults(sim.FailNth(sim.OpSync, 1))
-		sleep(5 * time.Minute) // the checkpoint at 8 fails
+		sleep(5 * time.Minute) // the checkpoint at 9 fails
 		mem.SetFaults(nil)
 		if err := mem.Remove("checkpoint.tmp"); err != nil {
 			t.Fatal(err)
 		}
-		wantFiles(t, mem, []uint64{4}, []uint64{1, 3, 5, 7})
+		wantFiles(t, mem, []uint64{5}, []uint64{1, 4, 6, 8})
 
 		work(t, n, 4)
-		sleep(5 * time.Minute) // the floor is 4, not 8
-		wantFiles(t, mem, []uint64{4, 12}, []uint64{3, 5, 7, 9, 11})
+		sleep(5 * time.Minute) // the floor is 5, not 9
+		wantFiles(t, mem, []uint64{5, 13}, []uint64{4, 6, 8, 10, 12})
 		work(t, n, 4)
-		sleep(5 * time.Minute) // the floor is 12
-		wantFiles(t, mem, []uint64{12, 16}, []uint64{11, 13, 15})
+		sleep(5 * time.Minute) // the floor is 13
+		wantFiles(t, mem, []uint64{13, 17}, []uint64{12, 14, 16})
 		stop(t, n)
 
 		n, _ = startSmall(t, mem)
 		work(t, n, 4)
 		sleep(5 * time.Minute) // the first one of this process
-		wantFiles(t, mem, []uint64{12, 16, 20}, []uint64{11, 13, 15, 17, 19})
+		wantFiles(t, mem, []uint64{13, 17, 21}, []uint64{12, 14, 16, 18, 20})
 		work(t, n, 4)
 		sleep(5 * time.Minute)
-		wantFiles(t, mem, []uint64{20, 24}, []uint64{19, 21, 23})
+		wantFiles(t, mem, []uint64{21, 25}, []uint64{20, 22, 24})
 		stop(t, n)
 	})
 }
@@ -116,22 +117,23 @@ func TestDamageAfterACleanUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		n, _ := startSmall(t, mem)
+		createStore(t, n, "test", 1) // LSN 1
 		for range 3 {
 			work(t, n, 4)
 			sleep(5 * time.Minute)
 		}
 		work(t, n, 1)
 		stop(t, n)
-		wantFiles(t, mem, []uint64{8, 12}, []uint64{7, 9, 11, 13})
+		wantFiles(t, mem, []uint64{9, 13}, []uint64{8, 10, 12, 14})
 
-		damage(t, mem, ckptName(12))
+		damage(t, mem, ckptName(13))
 		n, reports := startSmall(t, mem)
-		if got := reports.String(); !strings.Contains(got, "lsn=12 ") {
-			t.Errorf("reports %q, want one about LSN 12", got)
+		if got := reports.String(); !strings.Contains(got, "lsn=13 ") {
+			t.Errorf("reports %q, want one about LSN 13", got)
 		}
 		work(t, n, 1)
 		s := n.Snapshot()
-		for lsn := uint64(1); lsn <= 14; lsn++ {
+		for lsn := uint64(2); lsn <= 15; lsn++ {
 			got, ok, err := s.Get(t.Context(), 1, 1, []byte("k"), lsn)
 			if string(got) != valueAt(lsn) || !ok || err != nil {
 				t.Errorf("wrong value at LSN %d: %v, %v", lsn, ok, err)
@@ -140,7 +142,7 @@ func TestDamageAfterACleanUp(t *testing.T) {
 		s.Release()
 		stop(t, n)
 
-		damage(t, mem, ckptName(8))
+		damage(t, mem, ckptName(9))
 		for range 2 {
 			if n, _, err := openSmall(mem); n != nil || !errors.Is(err, wal.ErrCorrupt) {
 				t.Errorf("open = %v, %v; want wal.ErrCorrupt", n, err)
@@ -159,6 +161,7 @@ func TestFailedCleanUp(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			fsys := newFaultFS(1)
 			n, reports := startSmall(t, fsys)
+			createStore(t, n, "test", 1) // LSN 1
 			for range 2 {
 				work(t, n, 4)
 				sleep(5 * time.Minute)
@@ -177,7 +180,7 @@ func TestFailedCleanUp(t *testing.T) {
 			}
 			work(t, n, 4)
 			sleep(5 * time.Minute)
-			wantFiles(t, fsys, []uint64{12, 16}, []uint64{11, 13, 15})
+			wantFiles(t, fsys, []uint64{13, 17}, []uint64{12, 14, 16})
 			stop(t, n)
 		})
 		if done {
@@ -196,12 +199,13 @@ func TestEarlyCheckpoint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		n, reports := startSmall(t, mem)
-		work(t, n, 30) // 15 segments
+		createStore(t, n, "test", 1) // LSN 1
+		work(t, n, 30)               // 15 segments
 		sleep(time.Minute)
 		wantList(t, mem)
 		work(t, n, 1)
 		sleep(10 * time.Second)
-		wantList(t, mem, 31)
+		wantList(t, mem, 32)
 		syncs := 0
 		mem.SetFaults(func(sim.Op, int) (int, error) { syncs++; return 0, nil })
 		sleep(time.Minute)
@@ -211,7 +215,7 @@ func TestEarlyCheckpoint(t *testing.T) {
 		}
 		work(t, n, 1)
 		sleep(10 * time.Second) // the second one frees the log
-		wantFiles(t, mem, []uint64{31, 32}, []uint64{31})
+		wantFiles(t, mem, []uint64{32, 33}, []uint64{32})
 		if reports.Len() > 0 {
 			t.Errorf("reports %q, want none", reports)
 		}
@@ -237,6 +241,7 @@ func TestFailedCount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := &failedList{FS: sim.NewMemFS(1)}
 		n, reports := startSmall(t, fsys)
+		createStore(t, n, "test", 1) // LSN 1
 		work(t, n, 32)
 		fsys.fail.Store(true)
 		sleep(10 * time.Second)
@@ -245,8 +250,8 @@ func TestFailedCount(t *testing.T) {
 		}
 		fsys.fail.Store(false)
 		sleep(10 * time.Second)
-		if s, err := fsys.List(); err != nil || !slices.Contains(s, ckptName(32)) {
-			t.Errorf("files %v, %v; want a checkpoint at 32", s, err)
+		if s, err := fsys.List(); err != nil || !slices.Contains(s, ckptName(33)) {
+			t.Errorf("files %v, %v; want a checkpoint at 33", s, err)
 		}
 		stop(t, n)
 	})

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/fredcamps/klebase/internal/btree"
+	"github.com/fredcamps/klebase/internal/engine"
+	"github.com/fredcamps/klebase/internal/keys"
 	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
@@ -17,10 +19,26 @@ import (
 // keep is how long these tests keep history.
 const keep = 10 * time.Minute
 
-// open opens a sequencer on fs with an empty database, and closes it at the end.
+// withStores returns a tree without data where stores 1 and 2 of db 1 exist since LSN 0, so
+// the first batch of a test still gets LSN 1.
+func withStores(t *testing.T) engine.Snapshot {
+	t.Helper()
+	var muts []engine.Mutation
+	for id := range byte(2) {
+		key := keys.AppendPrimary(nil, 0, 1, []byte{'s', 0, 0, 0, id + 1}, 0)
+		muts = append(muts, engine.Mutation{Key: key, Value: []byte{0x01}})
+	}
+	tree, err := btree.Empty().Apply(muts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// open opens a sequencer on fs with a database without data, and closes it at the end.
 func open(t *testing.T, fs sim.FS) (*sequencer.Sequencer, *mvcc.DB) {
 	t.Helper()
-	db := mvcc.New(btree.Empty())
+	db := mvcc.New(withStores(t))
 	s, err := sequencer.Open(fs, sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
 	if err != nil {
 		t.Fatalf("open: %v", err)

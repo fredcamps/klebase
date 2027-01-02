@@ -49,7 +49,7 @@ func TestGCCrashLoop(t *testing.T) {
 
 // gcModel is what the test knows about the data.
 type gcModel struct {
-	history  []record.Batch // history[i] is at LSN i+1; a SetHorizon is an empty batch
+	history  []record.Batch // history[i] is at LSN i+1; a SetHorizon and the new store are empty batches
 	versions int            // how many versions history has
 	lsn      uint64         // the newest LSN that was ever visible
 	horizon  uint64         // the newest horizon that was ever visible
@@ -168,6 +168,11 @@ func gcCrashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		}
 		if n.Snapshot().GCHorizon() > 0 {
 			stats["horizon recovered"]++
+		}
+		if n.Snapshot().LSN() == 0 {
+			createStore(t, n, "test", 1)
+			model.add(record.Batch{}, 1)
+			model.versions = 3 // in the catalog
 		}
 		model.check(t, n, rng, stats)
 

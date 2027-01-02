@@ -68,11 +68,12 @@ func TestCheckpointTimer(t *testing.T) {
 			return 0, nil
 		})
 		n, reports := start(t, mem)
+		createStore(t, n, "test", 1) // LSN 1
 		commit(t, n, 1)
 		sleep(5*time.Minute - 1)
 		wantList(t, mem)
 		sleep(1)
-		wantList(t, mem, 1)
+		wantList(t, mem, 2)
 
 		before := syncs
 		sleep(5 * time.Minute)
@@ -81,7 +82,7 @@ func TestCheckpointTimer(t *testing.T) {
 		}
 		commit(t, n, 1)
 		sleep(5 * time.Minute)
-		wantList(t, mem, 2, 1)
+		wantList(t, mem, 3, 2)
 		if err := n.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -107,15 +108,16 @@ func TestFailedCheckpointIsTriedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		n, reports := start(t, mem)
+		createStore(t, n, "test", 1) // LSN 1
 		commit(t, n, 1)
 		mem.SetFaults(sim.FailNth(sim.OpSync, 1))
 		sleep(5 * time.Minute)
 		wantList(t, mem)
-		if got := reports.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "lsn=1 ") {
-			t.Errorf("reports %q, want one about LSN 1", got)
+		if got := reports.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "lsn=2 ") {
+			t.Errorf("reports %q, want one about LSN 2", got)
 		}
 		sleep(5 * time.Minute) // without a new commit
-		wantList(t, mem, 1)
+		wantList(t, mem, 2)
 		commit(t, n, 1)
 		if err := n.Close(); err != nil {
 			t.Fatal(err)
@@ -129,7 +131,8 @@ func TestCloseDuringACheckpoint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mem := sim.NewMemFS(1)
 		n, reports := start(t, mem)
-		commit(t, n, 300) // more than one buffer, so Write sees the cancel
+		createStore(t, n, "test", 1) // LSN 1
+		commit(t, n, 300)            // more than one buffer, so Write sees the cancel
 		release := make(chan struct{})
 		writing := false
 		mem.SetFaults(func(sim.Op, int) (int, error) {
@@ -157,8 +160,8 @@ func TestCloseDuringACheckpoint(t *testing.T) {
 		}
 
 		n, _ = start(t, mem)
-		if got := n.Snapshot().LSN(); got != 300 {
-			t.Errorf("LSN %d after a restart, want 300", got)
+		if got := n.Snapshot().LSN(); got != 301 {
+			t.Errorf("LSN %d after a restart, want 301", got)
 		}
 		if err := n.Close(); err != nil {
 			t.Fatal(err)

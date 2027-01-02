@@ -173,6 +173,10 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			return
 		}
 		unknown = nil
+		if len(history) == 0 {
+			createStore(t, n, "test", 1)
+			history = append(history, record.Batch{}) // no data at LSN 1
+		}
 		wantSamplesKept(t, n.Snapshot(), samples, 0)
 		last := uint64(len(history))
 		wantState(t, n, history, last)
