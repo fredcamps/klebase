@@ -103,3 +103,12 @@ Verification (broken versions, run by hand, not committed)
 - A process that restarts before its second checkpoint never deletes anything.
 - A segment that is missing for another reason, below the checkpoint, is not reported.
 - The size is counted in files, so it can be wrong by almost 64 MiB.
+- The log has no hard maximum. It grows past 1 GiB while checkpoints fail or are slower than
+  the writes. This is accepted, because at a maximum there are only two choices:
+  - Delete the oldest segments: never. They can hold the only good copy of saved data.
+  - Refuse writes: the same as a full disk, only earlier. It would leave space for the
+    checkpoint and avoid a restart, but it needs a new rule in the commit path for a rare
+    case.
+
+  So watch the free space of the disk. A full disk stops writes until a restart, but loses no
+  saved data (node.md, N10).

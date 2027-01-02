@@ -301,9 +301,10 @@ its commit. Replaying them gives a list of (LSN, time) pairs that turns
 *Example:* the slider asks for "3 minutes ago"; the time index answers
 "LSN 950".
 
-**`max_wal_bytes` (retention cap).** The most disk space the log may use.
-Over it, the oldest segments are deleted even if a slow replica still needs
-them; that replica then re-seeds.
+**`max_wal_bytes` (retention cap).** The log size that starts a checkpoint
+early: 1 GiB. It is not a hard maximum: a segment that the older checkpoint
+still needs is never deleted. With a replica (M5+), segments that only a slow
+replica needs are deleted over this size; that replica then re-seeds.
 
 **Preallocation.** Creating a file at its full size in advance. Klebase never
 does it, so the end of the file is always the end of the log and no old,

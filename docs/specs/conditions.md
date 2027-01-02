@@ -71,6 +71,17 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
 
 ## Limits
 
-- Write skew and phantoms are possible on keys and ranges that carry no condition.
+- Write skew and phantoms are possible on keys and ranges that carry no condition. The
+  database gives no error, because it does not know what the client read. The client can
+  prevent both:
+
+  | Problem | Example | Solution in the client |
+  |---|---|---|
+  | Write skew | Two doctors both see two on call, and both go off call | `UnmodifiedSince(L)` on every key it read, with L the LSN of the read |
+  | Phantom | A booking appears in a room after you read its bookings | A guard key: every writer of the range also writes it, with `UnmodifiedSince(L)` on it (test 7) |
+
+  The Go SDK (M4a) will add the condition for every key that a transaction reads with Get or
+  writes. Ranges still need a guard key, and it works only if every writer uses it.
+  Checking ranges in the sequencer would delay all commits, because it is the only writer.
 - A client that waits longer than the history is kept must read again, also if nobody
   changed its keys (C7).
