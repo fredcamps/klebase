@@ -164,11 +164,11 @@ func cleanUp(fsys sim.FS, floor uint64) error {
 }
 
 // Submit commits b and returns its LSN, as sequencer.Submit does. Only the node itself writes
-// to db 0, so in b or conds it is sequencer.ErrInvalid (catalog spec, CT6).
+// to db 0 and removes stores: in b or conds that is sequencer.ErrInvalid (catalog spec, CT6).
 func (n *Node) Submit(ctx context.Context, b record.Batch, conds ...sequencer.Condition) (uint64, error) {
-	if slices.ContainsFunc(b.Ops, func(op record.Op) bool { return op.DBID == 0 }) ||
+	if slices.ContainsFunc(b.Ops, func(op record.Op) bool { return op.DBID == 0 || op.Type == record.OpRemoveStore }) ||
 		slices.ContainsFunc(conds, func(c sequencer.Condition) bool { return c.DBID == 0 }) {
-		return 0, fmt.Errorf("%w: db 0 is the system database", sequencer.ErrInvalid)
+		return 0, fmt.Errorf("%w: only the node writes to db 0 and removes stores", sequencer.ErrInvalid)
 	}
 	return n.seq.Submit(ctx, b, conds...)
 }

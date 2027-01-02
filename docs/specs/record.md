@@ -32,12 +32,14 @@ batch = [ op_count u16 | ops… ]                 batch i has LSN first_lsn + i
 op    = [ type u8 | db_id u32 | store_id u32 | key_len u16 | key | value_len u32 | value ]
         Delete (type 2) has no value_len and no value
         SetHorizon (type 3, M3) is [ type u8 | db_id = 0 | store_id = 0 | horizon u64 ]
+        RemoveStore (type 4, M3) is [ type u8 | db_id u32 | store_id u32 ]
 ```
 
 - `fmt` = 1 in M1 (`record.Fmt`); 0 is never valid, so a zero-filled page never
   decodes.
-- Op types: Put = 1, Delete = 2, SetHorizon = 3 (added in M3, gc.md). A SetHorizon is the
-  only op of its group, and its horizon is at least 1.
+- Op types: Put = 1, Delete = 2, SetHorizon = 3 (added in M3, gc.md), RemoveStore = 4 (added
+  in M3, catalog.md). A SetHorizon is the only op of its group, and its horizon is at least 1.
+  A RemoveStore is never the only op of its batch, and its db_id is not 0.
 - Limits: 1 ≤ batch_count ≤ 65,535; 1 ≤ op_count ≤ 65,535; 1 ≤ key_len ≤ 65,535;
   value_len ≤ the bytes left in the body; first_lsn ≥ 1, and the last batch's LSN
   (first_lsn + batch_count − 1) must not overflow u64.
@@ -50,7 +52,7 @@ op    = [ type u8 | db_id u32 | store_id u32 | key_len u16 | key | value_len u32
 ## Types (Go names are proposals)
 
 ```go
-type OpType uint8          // OpPut = 1, OpDelete = 2, OpSetHorizon = 3
+type OpType uint8          // OpPut = 1, OpDelete = 2, OpSetHorizon = 3, OpRemoveStore = 4
 
 type Op struct {
 	Type    OpType
@@ -83,13 +85,15 @@ type Group struct {
 - E1. The encoder rejects with `ErrInvalidGroup` everything the decoder would reject:
   no batches or no ops, more than 65,535 of either, an empty key or one over 65,535
   bytes, an unknown op type, a Delete with a non-nil Value, a SetHorizon that is not
-  alone or has more than a horizon, a horizon in another op, FirstLSN 0, an LSN overflow,
-  and a body over `MaxBodyLen`. So anything `AppendGroup` accepts,
+  alone or has more than a horizon, a horizon in another op, a
+  RemoveStore that is alone in its batch, in db 0, or with a key or value, FirstLSN 0,
+  an LSN overflow, and a body over `MaxBodyLen`. So anything `AppendGroup` accepts,
   `DecodeGroup` decodes, and a valid encoder never writes a frame that recovery calls
   corrupt.
 - E2. On an error the encoder appends nothing: dst comes back with its old length.
 - D1. The decoder returns `ErrCorrupt` for: fmt ≠ 1, an unknown op type, a SetHorizon
-  that is not alone or has a db_id, a store_id or horizon 0, batch_count
+  that is not alone or has a db_id, a store_id or horizon 0, a RemoveStore
+  that is alone in its batch or has db_id 0, batch_count
   or op_count 0, key_len 0, a length (key or value) that runs past the end of the
   body, a body shorter than its fields, first_lsn 0, an LSN overflow, and trailing
   bytes after the last batch. Errors carry detail (`fmt.Errorf("...: %w",

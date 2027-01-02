@@ -34,6 +34,14 @@ func FuzzReadFrame(f *testing.F) {
 // ErrCorrupt, and a body it accepts is exactly what the encoder writes.
 func FuzzDecodeFrame(f *testing.F) {
 	f.Add(body(f, 1))
+	drop := record.Group{FirstLSN: 1, Batches: []record.Batch{{Ops: []record.Op{
+		{Type: record.OpDelete, StoreID: 1, Key: []byte("k")}, {Type: record.OpRemoveStore, DBID: 1, StoreID: 7},
+	}}}}
+	b, err := record.AppendGroup(nil, drop)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(b)
 	f.Add([]byte{})
 
 	f.Fuzz(func(t *testing.T, b []byte) {

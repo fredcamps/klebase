@@ -132,7 +132,8 @@ func TestCreateStoreUnknown(t *testing.T) {
 	})
 }
 
-// Catalog spec test 4 (CT6): a client cannot write to db 0, or use it in a condition.
+// Catalog spec test 4 (CT6): a client cannot write to db 0, use it in a condition, or
+// remove a store.
 func TestSubmitRefusesSystemDB(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, _ := start(t, sim.NewMemFS(1))
@@ -140,6 +141,11 @@ func TestSubmitRefusesSystemDB(t *testing.T) {
 		b.Ops = append(b.Ops, record.Op{Type: record.OpPut, StoreID: 1, Key: []byte("c")})
 		if _, err := n.Submit(t.Context(), b); !errors.Is(err, sequencer.ErrInvalid) {
 			t.Errorf("write to db 0 = %v, want ErrInvalid", err)
+		}
+		b = put("v")
+		b.Ops = append(b.Ops, record.Op{Type: record.OpRemoveStore, DBID: 1, StoreID: 2})
+		if _, err := n.Submit(t.Context(), b); !errors.Is(err, sequencer.ErrInvalid) {
+			t.Errorf("RemoveStore = %v, want ErrInvalid", err)
 		}
 		cond := sequencer.Condition{Check: sequencer.MustNotExist, StoreID: 1, Key: []byte("c")}
 		if _, err := n.Submit(t.Context(), put("v"), cond); !errors.Is(err, sequencer.ErrInvalid) {

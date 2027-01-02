@@ -29,7 +29,8 @@ const (
 	deleteFixedLen = 1 + 4 + 4 + 2 // type, db_id, store_id, key_len
 	putFixedLen    = deleteFixedLen + 4
 	horizonLen     = 1 + 4 + 4 + 8          // type, db_id, store_id, horizon
-	minBatchLen    = 2 + deleteFixedLen + 1 // op_count and the smallest op
+	removeLen      = 1 + 4 + 4              // type, db_id, store_id: the smallest op
+	minBatchLen    = 2 + deleteFixedLen + 1 // op_count and a Delete; a RemoveStore is never alone
 )
 
 // ErrCorrupt matches every error DecodeGroup returns: the body was written intact
@@ -50,6 +51,9 @@ const (
 	// OpSetHorizon moves the GC horizon: older LSNs can no longer be read. It is the only
 	// op of its group, and has no key, value, database or store.
 	OpSetHorizon OpType = 3
+	// OpRemoveStore removes every version of every key of one store. It has no key, and is
+	// never the only op of its batch, because the catalog changes with it.
+	OpRemoveStore OpType = 4
 )
 
 // Op is one change to one key of one store.
@@ -57,7 +61,7 @@ type Op struct {
 	Type    OpType
 	DBID    uint32
 	StoreID uint32
-	Key     []byte // at least 1 byte, at most 65,535
+	Key     []byte // of a Put or a Delete: at least 1 byte, at most 65,535
 	Value   []byte // Put only; nil for a Delete
 	Horizon uint64 // SetHorizon only, at least 1
 }
@@ -94,8 +98,11 @@ func AppendGroup(dst []byte, g Group) ([]byte, error) {
 			dst = append(dst, byte(op.Type))
 			dst = be.AppendUint32(dst, op.DBID)
 			dst = be.AppendUint32(dst, op.StoreID)
-			if op.Type == OpSetHorizon {
+			switch op.Type {
+			case OpSetHorizon:
 				dst = be.AppendUint64(dst, op.Horizon)
+				continue
+			case OpRemoveStore:
 				continue
 			}
 			dst = be.AppendUint16(dst, uint16(len(op.Key)))
@@ -139,7 +146,7 @@ func bodyLen(g Group) (int, error) {
 			if op.Horizon != 0 {
 				return 0, invalid("batch %d op %d: a horizon in op type %d", i, j, op.Type)
 			}
-			if len(op.Key) == 0 || len(op.Key) > math.MaxUint16 {
+			if op.Type != OpRemoveStore && (len(op.Key) == 0 || len(op.Key) > math.MaxUint16) {
 				return 0, invalid("batch %d op %d: key of %d bytes, want 1 to %d",
 					i, j, len(op.Key), math.MaxUint16)
 			}
@@ -151,6 +158,12 @@ func bodyLen(g Group) (int, error) {
 					return 0, invalid("batch %d op %d: a Delete with a value", i, j)
 				}
 				size += deleteFixedLen + len(op.Key)
+			case OpRemoveStore:
+				if len(b.Ops) == 1 || op.DBID == 0 || op.Key != nil || op.Value != nil {
+					return 0, invalid("batch %d op %d: bad RemoveStore: %d ops, db %d, or a key or value",
+						i, j, len(b.Ops), op.DBID)
+				}
+				size += removeLen
 			default:
 				return 0, invalid("batch %d op %d: unknown op type %d", i, j, op.Type)
 			}
@@ -257,7 +270,7 @@ func (d *decoder) batch(batches int) ([]Op, error) {
 		return nil, corrupt("op_count runs past the end")
 	case count == 0:
 		return nil, corrupt("op_count is 0")
-	case count*(deleteFixedLen+1) > d.left(): // checked before allocating (spec D2)
+	case count*removeLen > d.left(): // checked before allocating (spec D2)
 		return nil, corrupt("%d ops cannot fit in %d bytes", count, d.left())
 	}
 	ops := make([]Op, count)
@@ -268,6 +281,9 @@ func (d *decoder) batch(batches int) ([]Op, error) {
 		}
 		if op.Type == OpSetHorizon && (batches > 1 || count > 1) {
 			return nil, corrupt("op %d: a SetHorizon is not alone", i)
+		}
+		if op.Type == OpRemoveStore && count == 1 {
+			return nil, corrupt("op %d: a RemoveStore is alone", i)
 		}
 		ops[i] = op
 	}
@@ -281,6 +297,12 @@ func (d *decoder) op() (Op, error) {
 		op.Horizon = d.u64()
 		if d.short || op.DBID != 0 || op.StoreID != 0 || op.Horizon == 0 {
 			return Op{}, corrupt("bad SetHorizon: db %d, store %d, horizon %d", op.DBID, op.StoreID, op.Horizon)
+		}
+		return op, nil
+	}
+	if op.Type == OpRemoveStore {
+		if d.short || op.DBID == 0 {
+			return Op{}, corrupt("bad RemoveStore: db %d, store %d", op.DBID, op.StoreID)
 		}
 		return op, nil
 	}
