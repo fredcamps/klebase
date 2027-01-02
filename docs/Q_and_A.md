@@ -103,8 +103,10 @@ that a whole group must fit in memory and in one 8 MiB frame.
 
 A failed fsync returns an error: Klebase sees it and poisons the log. A lost
 (lying) fsync returns success but the data is not durable, for example a
-drive cache that is not flushed. No software can detect that; Klebase does
-not survive it and says so. On macOS, plain `fsync` does not flush the drive
+drive cache that is not flushed. A running program cannot see that; only a test
+that cuts the power can. Klebase does not survive it and says so. A replica does
+not replace an honest disk: it is asynchronous, so the last writes can still be
+lost. On macOS, plain `fsync` does not flush the drive
 cache; `F_FULLFSYNC` does, and Go's `File.Sync` uses it there.
 </details>
 

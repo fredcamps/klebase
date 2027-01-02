@@ -928,7 +928,8 @@ in the linked spec; "accepted" means that no change is planned.
 | Limit | Solution | When | Details |
 |---|---|---|---|
 | A changed bit in the last log frame looks like a torn write, so that group is lost | A second copy: replica or archive | M5+, M9 | [wal](specs/wal.md), R10 |
-| A disk that says "saved" too early can lose acknowledged writes | Use a disk that honours fsync | accepted | [glossary](GLOSSARY.md#storage-and-durability), lost fsync |
+| A disk that says "saved" too early can lose acknowledged writes | Choose and test the disk; a replica only limits the damage | accepted | [deployment](DEPLOYMENT.md#choosing-and-testing-the-disk) |
+| Linux and macOS only; it does not compile for Windows | Docker or WSL2 on Windows | accepted | [deployment](DEPLOYMENT.md#operating-systems) |
 | A dropped store cannot be restored | Restore from the archive | M9 | [catalog](specs/catalog.md), limits |
 | With every kept checkpoint damaged and old segments deleted, it does not start | A second copy: replica or archive | M5+, M9 | [retention](specs/retention.md), T7 |
 | After a failed write, a failed Sync or a full disk, writes need a restart | The process exits, so that a supervisor restarts it (issue 37) | M4a | [node](specs/node.md), N9, N10 |

@@ -50,8 +50,9 @@ macOS.
 
 **Lost (lying) fsync.** An fsync that returns success although the data is not
 durable, for example because a drive cache was not flushed. Unlike a *failed*
-fsync, which returns an error, no software can detect it. Klebase survives
-failed fsyncs (it poisons the log) but not lost ones, and says so.
+fsync, which returns an error, a running program cannot see it; only a test that
+cuts the power can (see [deployment](DEPLOYMENT.md#choosing-and-testing-the-disk)).
+Klebase survives failed fsyncs (it poisons the log) but not lost ones, and says so.
 *Example:* a cheap SSD acknowledges a flush from its volatile cache; after a
 power cut the last acknowledged writes are gone.
 

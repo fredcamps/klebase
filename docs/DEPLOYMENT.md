@@ -40,6 +40,35 @@ A replica (M5+) uses `role = replica`, its own `advertise_addr`, and adds
 `primary_addr = klebase-0:7070`. It resolves that name again on every
 reconnect, so a primary that comes back with a new IP is still found.
 
+### Operating systems
+
+Linux and macOS. On Windows, use Docker or WSL2, and keep the data on the Linux side: in a
+named volume or the WSL2 file system, not in a Windows folder. This setup is not tested yet.
+
+Klebase does not compile for Windows, because its directory lock uses `flock`. A port also
+needs its own directory sync and a new check of the crash rules. The FreeBSD and OpenBSD
+builds compile, but no test ever ran there.
+
+### Choosing and testing the disk
+
+An answered write is safe only if the disk tells the truth about `fsync`. A disk that says
+"saved" too early loses data when the power fails; `kill -9` alone does no harm. Klebase
+cannot see this while it runs. After the power failure, the last writes are missing, or
+Klebase refuses to start because the log has a hole or ends too early.
+
+- **Choose** an SSD with power-loss protection, or block storage from a cloud provider.
+- **Check** the settings that can turn flushes off: the cache mode of a virtual machine, and
+  the battery of a RAID controller.
+- **Test** a disk that you do not know: write with `fsync` and send each confirmed number to
+  another machine, cut the real power (of the host, not only the virtual machine), and compare.
+  `diskchecker.pl` does this.
+- **A very fast fsync** (microseconds) on a cheap disk is a warning sign, not a proof: good
+  server disks are fast too.
+
+A replica (M5+) does not replace this. It gets the writes after the client has its answer, so
+the last ones can still be lost. If the primary lost writes, do not start it again as primary:
+promote the replica. Otherwise two histories use the same LSNs.
+
 ### Docker
 
 - **Image:** a static Go binary on a minimal base image. It runs as a
@@ -293,7 +322,7 @@ real consensus (Raft) is M7.
       filesystem.
 - [ ] The volume is block storage on a local or network disk that honours
       `fsync`. Avoid NFS and FUSE-based mounts unless their `fsync` behaviour
-      is documented.
+      is documented. [Test a disk](#choosing-and-testing-the-disk) that you do not know.
 - [ ] The volume has space for at least four full copies of the data (checkpoints), plus the
       log. If it is full, add space and restart. Never delete a `.wal` or `.ckpt` file by
       hand: it can hold the only copy of saved data.
