@@ -124,8 +124,16 @@ Verification (broken versions, run by hand, not committed)
 ## Limits (documented, not bugs)
 
 - History is kept for 10 minutes and up to about 10 seconds more.
-- After a restart it is kept for 10 more minutes, and a process that always restarts
-  earlier never removes anything.
+- After a restart it is kept for 10 more minutes, because the pairs of GC4 are only in
+  memory. So a process that always restarts earlier never moves the horizon, and its old
+  versions use more and more memory. This is accepted:
+  - No current data is lost or wrong. Only old versions stay too long.
+  - It is the safe side: too much history costs memory, but history that was removed too
+    early cannot come back. The clock on the wall could count across restarts, but it can
+    jump (GC5).
+  - It repairs itself: one run of a little more than 10 minutes is enough.
+  - It is rare. A database that restarts every few minutes has another problem, and that
+    one must be fixed first.
 - One pass visits the whole tree, also the keys that did not change.
 - After a very large group, the next group waits for a large step.
 - A reader that holds an old snapshot keeps its memory until it is done.
