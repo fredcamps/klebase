@@ -17,11 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
-
-	klebasev1 "github.com/fredcamps/klebase/gen/klebase/v1"
-	"github.com/fredcamps/klebase/gen/klebase/v1/klebasev1connect"
+	"github.com/fredcamps/klebase/pkg/client"
 )
 
 // TestMain lets the tests start this test binary as the real program.
@@ -47,8 +43,8 @@ func program(t *testing.T, lines ...string) *exec.Cmd {
 
 var listening = regexp.MustCompile(`msg=listening addr=(\S+)`)
 
-// start runs klebase on dir and returns it with a client, when it listens.
-func start(t *testing.T, dir string) (*exec.Cmd, klebasev1connect.KlebaseServiceClient) {
+// start runs klebase on dir and returns it with a connection, when it listens.
+func start(t *testing.T, dir string) (*exec.Cmd, *client.Conn) {
 	t.Helper()
 	cmd := program(t, "data_dir = "+dir, "listen = localhost:0")
 	stderr, err := cmd.StderrPipe()
@@ -61,8 +57,16 @@ func start(t *testing.T, dir string) (*exec.Cmd, klebasev1connect.KlebaseService
 	var log strings.Builder
 	for lines := bufio.NewScanner(stderr); lines.Scan(); {
 		if m := listening.FindStringSubmatch(lines.Text()); m != nil {
-			return cmd, klebasev1connect.NewKlebaseServiceClient(
-				connect.NewClient(connecthttp.NewTransport(http.DefaultClient, "http://"+m[1])))
+			conn, err := client.Dial(m[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := conn.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			return cmd, conn
 		}
 		fmt.Fprintln(&log, lines.Text())
 	}
@@ -75,19 +79,23 @@ func start(t *testing.T, dir string) (*exec.Cmd, klebasev1connect.KlebaseService
 func TestStopAndStartAgain(t *testing.T) {
 	dir := t.TempDir()
 	for i, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGTERM} {
-		cmd, c := start(t, dir)
+		cmd, conn := start(t, dir)
+		s := conn.Session()
+		users := s.Store("users")
 		if i == 0 {
-			if _, err := c.CreateStore(t.Context(), &klebasev1.CreateStoreRequest{Name: "users"}); err != nil {
+			if err := s.CreateStore(t.Context(), "users"); err != nil {
 				t.Fatal(err)
 			}
-		} else if got, err := c.Get(t.Context(), &klebasev1.GetRequest{Store: "users", Key: []byte("k")}); err != nil ||
-			string(got.GetValue()) != fmt.Sprint(i-1) {
-			t.Errorf("start %d: get = %v, %v; want %d", i, got, err, i-1)
+		} else if got, err := users.Get(t.Context(), []byte("k")); err != nil || string(got.Value) != fmt.Sprint(i-1) {
+			t.Errorf("start %d: get = %q, %v; want %d", i, got.Value, err, i-1)
 		}
-		if _, err := c.Batch(t.Context(), &klebasev1.BatchRequest{Store: "users", Writes: []*klebasev1.Write{
-			{Key: []byte("k"), Op: &klebasev1.Write_Put{Put: fmt.Append(nil, i)}},
-		}}); err != nil {
+		if _, err := users.Put(t.Context(), []byte("k"), fmt.Append(nil, i)); err != nil {
 			t.Fatal(err)
+		}
+		if i > 0 { // the first stop has an idle client, which takes one second
+			if err := conn.Close(); err != nil {
+				t.Error(err)
+			}
 		}
 		if err := cmd.Process.Signal(sig); err != nil {
 			t.Fatal(err)

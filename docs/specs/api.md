@@ -1,6 +1,6 @@
 # Spec: the network API and the Go SDK (M4a)
 
-Status: draft · Milestone: M4a · Source: docs/MILESTONES.md "M4a", docs/ARCHITECTURE.md Tier 2,
+Status: part 1 built, parts 2 to 5 planned · Milestone: M4a · Source: docs/MILESTONES.md "M4a", docs/ARCHITECTURE.md Tier 2,
 known issues 13, 35, 37, 38, 40, 50 and 54
 
 ## Goal

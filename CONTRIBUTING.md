@@ -40,6 +40,7 @@ make all                                 # fmt, vet, test
 | `make test` | `go test ./...` | — |
 | `make race` | tests with the race detector | yes |
 | `KLEBASE_SEEDS=10000 go test -count=1 ./internal/...` | crash loops and model tests with 10,000 seeds (200 without the variable) | yes |
+| `go test -count=20 -run '^TestSmokeKill$' ./cmd/klebase` | starts the real program and stops it with `kill -9`, 100 times (5 times in `make test`) | yes |
 | `go test -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime 20s ./internal/wal` | one of the three decoder fuzz tests | yes |
 | `make generate` | writes `gen/` from `proto/`; commit the result | yes |
 | `make cover` | coverage summary | no |

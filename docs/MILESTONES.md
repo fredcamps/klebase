@@ -431,7 +431,7 @@ Part 1: one thin path
 - [x] `cmd/klebase`: config file with `data_dir` and `listen` (no flags), open, listen on loopback only,
       stop on SIGINT and SIGTERM
 - [x] `pkg/client`: `Conn`, `Session` with CreateStore, and `Store` with Put, Update and Get
-- [ ] Smoke test: write, `kill -9`, start again, read
+- [x] Smoke test: write, `kill -9`, start again, read; its own CI job with 100 kills
 
 Part 2: errors and time
 - [ ] Delete, Insert and all conditions in the SDK

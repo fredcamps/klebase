@@ -48,3 +48,14 @@ jobs:
       - name: Test with race detector (bff module)
         working-directory: bff
         run: go test -race ./...
+
+  smoke: # starts the real program and stops it with kill -9, 100 times
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Smoke test
+        run: go test -count=20 -run '^TestSmokeKill$' ./cmd/klebase
