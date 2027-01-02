@@ -1,6 +1,7 @@
 # Spec: internal/wal, the write-ahead log (M1, rotation in M3)
 
 Status: M1 done (2026-12-27); rotation (G1-G8, tests 23-28) done (2027-01-01) ·
+the fast resync scan (R5, tests 31-33): draft (2027-01-02) ·
 Milestone: M1, M3 · Source: docs/MILESTONES.md "M1" (frame format, recovery, Append, segment
 file, "Done when") and "M3" (rotation), docs/ARCHITECTURE.md Tier 4 (WAL)
 
@@ -160,6 +161,11 @@ Recovery of one segment, in this order
   a CRC check. A candidate whose CRC passes means a valid frame after a bad one:
   `ErrCorrupt`. No such candidate: the bad frame is a torn tail; truncate the file
   to o.
+  - Before the scan: if `size − o > 8 + MaxBodyLen`, it is `ErrCorrupt`. Only the last
+    `Append` can be torn, so a torn tail is never longer than one frame.
+  - The CRC of a candidate is calculated from CRCs of parts of the tail, saved once at
+    the start of the scan, and reads at most 2 KiB more. So a client that stores fake
+    frame headers in its values cannot make the scan quadratic (known issue 42).
 - R6. Header-only rule, after R5: a segment no longer than its header (valid header
   or not, because its header or directory entry may never have been synced) is
   removed, the directory is Synced, and a new segment is created (H3) with
@@ -179,7 +185,13 @@ Recovery of one segment, in this order
   exactly like a torn tail and is truncated. No log that syncs once per commit can
   tell them apart; the guarantee covers every other frame.
   This holds for one damaged frame. If every frame from some point to the end is
-  damaged, no valid frame follows, so all of them are truncated as a torn tail.
+  damaged, no valid frame follows, so all of them are truncated as a torn tail, unless
+  they are longer than one frame can be (R5).
+- R11. Limit, documented, not a bug: a CRC has no key, so it finds accidents, not attacks.
+  A client does not know the random segment_id, so a fake frame in a value passes only by
+  chance, 2⁻³² for each one. 8 MiB of fake headers hold about 930,000, so about 0.02% for
+  each crash that tears such a frame. Recovery then returns `ErrCorrupt`; it never
+  replays the fake frame.
 
 ## Acceptance criteria (one test each, written first)
 
@@ -276,6 +288,14 @@ Step 9, retention (M3, rules in retention.md)
 30. A hole opens from the LSN before its end, and is `ErrCorrupt` from a lower one. An
     overlap, damage before a hole and a header-only segment after one are `ErrCorrupt`.
 
+Step 10, the fast resync scan (M3, known issue 42)
+31. On random tails with fake headers, and with a valid frame in half of them, the scan gives
+    the same answer as a CRC over the whole body at every offset (R5).
+32. A torn tail with 4 MiB of fake headers is truncated in less than 20 seconds. Before this
+    change it takes about 80 seconds (an estimate from 2 MiB) (R5).
+33. A bad frame with a tail of exactly `8 + MaxBodyLen` bytes is truncated. With one byte
+    more it is `ErrCorrupt`, and the file is not changed (R5).
+
 Verification (mutation checks, run by hand, not committed)
 - Removing the Sync in `Append` makes test 20 fail.
 - Removing the Sync in recovery (R8) makes test 20 fail.
@@ -284,6 +304,9 @@ Verification (mutation checks, run by hand, not committed)
 - Removing the SyncDir when a segment is created makes test 28 fail.
 - Accepting a torn tail in an earlier segment makes test 26 fail: the file changes.
 - Removing the first_lsn check between segments makes test 25 fail.
+- A CRC over the whole body of each candidate makes test 32 fail.
+- A wrong length when two CRCs are combined makes test 31 fail.
+- Removing the limit of one frame, or moving it by one byte, makes test 33 fail.
 
 ## Decisions
 
@@ -306,3 +329,11 @@ Verification (mutation checks, run by hand, not committed)
   group that triggers it waits for two more Syncs, the file and the directory.
 - W10 (decided 2027-01-01): recovery replays segment by segment (G7) instead of reading the whole
   log first. A caller must already throw its state away when `Open` fails.
+- W11 (decided 2027-01-02): the scan keeps checking every candidate, with a cheap CRC. A limit
+  on the bytes it reads would force a wrong answer: refuse a healthy log, or truncate a
+  damaged one. Checking first_lsn before the CRC does not help: a client gets LSNs in its
+  answers, so it can fake a good one. Measured with a prototype: 2 MiB of fake headers
+  took 20.6 s, and 0.24 s with the cheap CRC.
+- W12 (decided 2027-01-02): a tail longer than one frame is `ErrCorrupt` without a scan.
+- W13 (decided 2027-01-02): no signature with a key (HMAC) for frames. It changes the format and
+  needs a stored key, and the risk in R11 is small.

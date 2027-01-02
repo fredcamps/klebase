@@ -583,7 +583,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
               directory) with first_lsn = last recovered LSN + 1, or 1 if the log is empty
    segment_id in the CRC: a frame CRC'd with another segment's id (copied from another
               segment, or forged inside a stored value) fails its CRC; segment_id is random
-              and never exposed, so a client cannot forge one for the current segment
+              and never exposed, so a client can forge one only by chance (2⁻³² for each try)
    WatchWAL ships [ len | crc32c(len ‖ body) | body ]; the replica checks it, then re-frames
               with its own segment_id before appending
    rotation = create the next segment with its header → Sync it → Sync the directory → only
@@ -616,9 +616,11 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
              "valid frame after": scan every later offset of the segment for a candidate (fmt
              matches unless len = 0, len ≤ max_frame_bytes and ≤ remaining bytes); only
              candidates get a CRC
-             check, which segment_id makes unforgeable; 64 MiB segments bound the
-             scan. A group is written only after the previous Sync, so a torn tail is always
-             the last frame
+             check, calculated from saved CRCs of parts of the tail, so fake headers in
+             stored values cannot make the scan quadratic. A CRC finds accidents, not
+             attacks: a fake frame passes only by chance (2⁻³²), because clients do not know
+             segment_id. A group is written only after the previous Sync, so a torn tail is
+             always the last frame; a tail longer than one frame is ErrCorrupt, with no scan
              Limit: a bit flip in the LAST synced frame looks exactly like a torn tail and is
              truncated. No log that syncs once per commit can tell them apart; the guarantee
              covers every other frame
@@ -948,7 +950,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 39 | The checkpoint header has no timeline, `cluster_id` or CRC of its last frame, so a freshly re-seeded replica cannot prove its history in the handshake; how FetchCheckpoint fits the 4 MiB message limit is unspecified (uncertain) | M5+ | History identity (cluster_id, timeline, last frame's wire CRC) in the checkpoint header; FetchCheckpoint streams chunks |
 | 40 | M4a treats loopback as the auth boundary: any local user, or a browser page using DNS rebinding against 127.0.0.1, can call DropStore | M4a / M4b | M4a: a Host header allow-list; M4b: destructive RPCs need a token even on loopback |
 | 41 | The GC horizon follows the wall clock and SetHorizon is irreversible: a clock jump forward collects all history, and after it steps back `max(previous, now)` freezes the time index | M3 | Bound how far the horizon moves per step; a backwards clock keeps the horizon and logs it |
-| 42 | "Unforgeable" overstates a CRC (it has no key), and the resync scan is quadratic: a WRITE user can plant candidate headers in values and slow recovery to minutes | M3 | Call the CRC corruption detection only; check the expected `first_lsn` before computing a CRC; give the scan a byte budget |
+| 42 | "Unforgeable" overstates a CRC (it has no key), and the resync scan is quadratic: a WRITE user can plant candidate headers in values and slow recovery to minutes | M3 | Call the CRC corruption detection only; calculate each CRC from saved partial CRCs; a tail longer than one frame is corruption (specs/wal.md, R5, R11) |
 | 43 | ChangePassword does not say it needs the old password: a stolen 12 h token changes it, and the epoch bump locks the owner out (uncertain) | M4b | Re-authenticate inside ChangePassword |
 | 44 | "first_lsn = last recovered LSN + 1, or 1 if the log is empty" ignores checkpoint_lsn: a truncated last frame already in a checkpoint gets its LSN reused, and a re-seeded replica left with a header-only segment restarts at 1 | M3 (replica: M5+) | A log that ends below checkpoint_lsn has lost saved data: refuse to start with `ErrCorrupt` (docs/specs/node.md, N4). M5+ decides again for a re-seeded replica |
 | 45 | A failed Sync of the checkpoint temp file, or of the directory after the rename, is undefined (row 22 covers only the WAL): a retried Sync "succeeds", retention deletes WAL and the older checkpoint, and a crash drops the rename | M3 | The failed-Sync model applies to checkpoint files and directories; a checkpoint whose Sync failed never counts for retention |

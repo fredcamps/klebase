@@ -412,9 +412,11 @@ the last synced frame, which looks the same (R10) and no log can detect.
 Because the bad frame's len is exactly what may be damaged. Jumping by it could
 land in the middle of a body, or skip over a valid frame, and then recovery would
 call real corruption a torn tail and truncate acknowledged groups. Trying every
-offset depends on no damaged byte. It is affordable: cheap filters (len fits,
-fmt byte matches) leave few candidates, only candidates get a CRC, and the
-64 MiB segment cap bounds the scan.
+offset depends on no damaged byte. It is affordable: a torn tail is at most one
+frame (8 MiB), cheap filters (len fits, fmt byte matches) leave few candidates,
+and only candidates get a CRC. A client can store values full of fake headers, so
+"few" is not guaranteed. That is why each CRC is calculated from saved partial
+CRCs, and not by reading the whole body again.
 </details>
 
 ### 36. Why can't an old frame left in a reused disk area fool the scan? (M1, specs/wal.md › F2, H2)
