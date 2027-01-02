@@ -427,7 +427,7 @@ Part 1: one thin path
 - [x] `proto/klebase/v1` and the public generated code in `gen/klebase/v1`; CI checks that it is
       up to date; import rules for `internal/server`, `gen` and `pkg/client` (never `internal/`)
 - [x] `MustExist` in the sequencer; Get returns the version
-- [ ] `internal/server`: CreateStore, Batch and Get, with the fixed limits, on HTTP/1.1 and h2c
+- [x] `internal/server`: CreateStore, Batch and Get, with the fixed limits, on HTTP/1.1 and h2c
 - [ ] `cmd/klebase`: open, listen on loopback only, stop on SIGINT and SIGTERM
 - [ ] `pkg/client`: `Conn` and `Session` with CreateStore, Put, Update and Get
 - [ ] Smoke test: write, `kill -9`, start again, read

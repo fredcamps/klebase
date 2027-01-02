@@ -63,10 +63,14 @@ Errors
   | `catalog.ErrExists` | `ALREADY_EXISTS` | no |
   | `mvcc.ErrTooOld` | `OUT_OF_RANGE` | no |
   | `mvcc.ErrNotYet` | `FAILED_PRECONDITION` | read only |
+  | the client went away before the batch was accepted | `CANCELED` | no |
   | `ErrStopped` | `UNAVAILABLE` with `NotSaved` | no |
   | deadline before the batch is accepted | `DEADLINE_EXCEEDED` with `NotSaved` | no |
   | `ErrUnknown`, also after a deadline | `UNAVAILABLE` | **unknown** |
   | any other | `INTERNAL` | **unknown** |
+
+- E2. `UNAVAILABLE` and `INTERNAL` tell the client nothing about the disk. The node reports why it
+  stopped, and the server logs every `INTERNAL`.
 
 Writes and time
 - W1. Every request has at most 30 seconds. A client can choose less.
