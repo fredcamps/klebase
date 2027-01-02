@@ -14,6 +14,7 @@ import (
 	"github.com/fredcamps/klebase/internal/engine"
 	"github.com/fredcamps/klebase/internal/keys"
 	"github.com/fredcamps/klebase/internal/mvcc"
+	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
 	"github.com/fredcamps/klebase/internal/sim"
 	"github.com/fredcamps/klebase/internal/wal"
@@ -97,7 +98,7 @@ func (s slowTree) Seek(ctx context.Context, key []byte) engine.Iterator {
 }
 
 // openSlow opens a sequencer on a slowTree, with 4000 versions of one key:
-// 16 steps.
+// 63 steps without clients.
 func openSlow(t *testing.T, mem *sim.MemFS, fail *atomic.Bool) (*sequencer.Sequencer, *mvcc.DB) {
 	t.Helper()
 	db := mvcc.New(slowTree{withStores(t), fail})
@@ -119,7 +120,7 @@ func TestClientsAndStepsTakeTurns(t *testing.T) {
 		s, db := openSlow(t, mem, new(atomic.Bool))
 		time.Sleep(11 * time.Second)
 		mustSubmit(t, s, put("k", "new")) // LSN 4001: the next horizon after 4000
-		const syncTime = 10 * time.Millisecond
+		const syncTime = 40 * time.Millisecond
 		mem.SetFaults(func(op sim.Op, _ int) (int, error) {
 			if op == sim.OpSync {
 				time.Sleep(syncTime)
@@ -128,9 +129,9 @@ func TestClientsAndStepsTakeTurns(t *testing.T) {
 		})
 		time.Sleep(10*time.Minute - 2*time.Second) // 10 min 9 s: the pass starts in a second
 		var clients sync.WaitGroup
-		const count = 6000
+		const count = 1500 // about 60 writes in each group: 16 steps of about 250
 		for i := range count {
-			time.Sleep(4 * time.Millisecond) // so some always arrive during a Sync
+			time.Sleep(16 * time.Millisecond) // so some always arrive during a Sync
 			clients.Go(func() {
 				start := time.Now()
 				// Key a is before k, so these versions do not make the pass longer.
@@ -155,6 +156,25 @@ func TestClientsAndStepsTakeTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantEntries(t, db, 1+count)
+	})
+}
+
+// GC spec test 6 (GC9): the step after a large group is larger, so the pass does not fall
+// behind.
+func TestStepFollowsTheWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, db := openSlow(t, sim.NewMemFS(1), new(atomic.Bool))
+		after(t, db, 10*time.Minute+10500*time.Millisecond, 4001, 4000) // in the first step
+		var large record.Batch
+		for i := range 1000 { // before k, so they do not make the pass longer
+			large.Ops = append(large.Ops, put("a"+strconv.Itoa(i), "v").Ops...)
+		}
+		mustSubmit(t, s, large)
+		time.Sleep(1500 * time.Millisecond) // one more step
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		wantEntries(t, db, 1+1000)
 	})
 }
 

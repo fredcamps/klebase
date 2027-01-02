@@ -521,8 +521,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
         horizon of the last applied SetHorizon op, on every node
      5. ack each client with token = its LSN
   B) MAINTENANCE TASK STEP
-     GC and (after M5) index backfill: each resumes from its own cursor, looks at ≤ 256
-     entries, then yields to client groups
+     GC and (after M5) index backfill: each resumes from its own cursor, looks at ≤ 64
+     entries (GC: more after a large group, specs/gc.md, GC9), then yields to client groups
   Checkpoints need no step here: taking the current Snapshot is one atomic read, and the
   file is written by another goroutine (internal/node)
 

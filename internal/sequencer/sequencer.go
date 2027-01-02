@@ -47,6 +47,7 @@ type Sequencer struct {
 
 	collecting bool        // a GC pass is running
 	cursor     mvcc.Cursor // where its next step starts
+	writes     int         // in the last group, 0 after a step
 }
 
 // request is one batch and where its answer goes.
@@ -246,6 +247,10 @@ func (s *Sequencer) run() error {
 			return err
 		}
 		s.lastClient = first + uint64(len(group)) - 1
+		s.writes = 0
+		for _, r := range group {
+			s.writes += len(r.batch.Ops)
+		}
 		answer(group, first, nil)
 	}
 }

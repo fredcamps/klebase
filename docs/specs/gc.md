@@ -69,7 +69,8 @@ Moving the horizon
 
 Steps
 - GC9. A pass over the whole tree starts after the horizon moved, and right after Open if
-  the horizon is not 0. One step looks at 256 entries at most. Between two steps, the
+  the horizon is not 0. One step looks at 64 entries at most, or at 4 for each write of the
+  group before it, if that is more (GC-D4). Between two steps, the
   sequencer commits one group with the waiting batches, if there are any. So a group waits
   for one step at most, and busy clients cannot stop a pass.
 - GC10. A step can stop inside a key. The cursor remembers that the kept version was seen
@@ -97,6 +98,7 @@ Conditions
 5. With a fake clock: no horizon before 10 minutes, then the right one; an idle database
    stops writing; a wall clock that jumps by a day changes nothing (GC4-GC6).
 6. During a pass over many entries, a waiting batch commits after one step at most (GC9).
+   The step after a large group is larger, so the pass does not fall behind.
 7. Conditions below the horizon (GC13). A client batch with SetHorizon is refused (GC8).
 8. The crash loop of node.md, now with horizons: reads from the horizon on match the model
    after every crash, and no answered batch is lost.
@@ -116,6 +118,8 @@ Verification (broken versions, run by hand, not committed)
   needs an age, and an age from the wall clock is not safe (issue 41): it can remove too
   much, which nobody can repair. The monotonic clock can only remove too late. The clock
   index for the slider is built separately, also in M3, and GC does not use it.
+- GC-D4 (2027-01-02): the step follows the writes. With a fixed step, a small one falls
+  behind large groups and memory grows, and a large one makes the p99 of small groups worse.
 
 ## Limits (documented, not bugs)
 
@@ -123,4 +127,5 @@ Verification (broken versions, run by hand, not committed)
 - After a restart it is kept for 10 more minutes, and a process that always restarts
   earlier never removes anything.
 - One pass visits the whole tree, also the keys that did not change.
+- After a very large group, the next group waits for a large step.
 - A reader that holds an old snapshot keeps its memory until it is done.

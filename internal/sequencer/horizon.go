@@ -10,7 +10,8 @@ import (
 
 const (
 	markEvery = 10 * time.Second // the time between two looks at the horizon (GC spec, GC4)
-	stepLimit = 256              // entries in one step of a pass (GC9); about 0.14 ms
+	minStep   = 64               // entries in one step of a pass (GC9); about 0.03 ms
+	perWrite  = 4                // or this many for each write of the group before, if more
 )
 
 // mark says that lsn was the last client batch at the time at.
@@ -46,9 +47,11 @@ func (s *Sequencer) moveHorizon() error {
 	return nil
 }
 
-// collect runs one step of the pass (GC9).
+// collect runs one step of the pass. It is larger after a large group, so that the pass
+// does not fall behind the writes (GC9).
 func (s *Sequencer) collect() error {
-	next, done, err := s.db.Collect(s.cursor, stepLimit)
+	next, done, err := s.db.Collect(s.cursor, max(minStep, perWrite*s.writes))
+	s.writes = 0
 	if err != nil {
 		return fmt.Errorf("sequencer: %w", err)
 	}

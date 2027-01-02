@@ -350,7 +350,7 @@ Deliverables
       duplicate keys → `INVALID_ARGUMENT`; all-or-nothing
 - [x] Validation against committed state ∪ writes earlier in the same group
 - [x] `applied_lsn` published only after a whole group is applied
-- [x] GC in the sequencer, in steps of at most 256 entries with a cursor (a dropped store
+- [x] GC in the sequencer, in small steps with a cursor (docs/specs/gc.md, GC9; a dropped store
       needs no steps: docs/specs/catalog.md, CT-D2)
 - [x] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
 - [x] Copy-on-write delete; empty nodes removed, small nodes not merged (done in M2)
