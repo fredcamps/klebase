@@ -21,18 +21,19 @@ var (
 	ErrName = errors.New("catalog: invalid store name")
 )
 
-// The catalog is store 1 of the system database.
+// The catalog is store 1 of the system database. The stores of clients are in the user
+// database.
 const (
 	systemDB     uint32 = 0
 	catalogStore uint32 = 1
+	userDB       uint32 = 1
 )
 
 // The first byte of a key says what the entry is (spec "Keys").
 const (
-	nameKey    = 'n' // and the name → the id of the store
-	storeKey   = 's' // and the id → empty: the store exists
-	droppedKey = 'd' // and the id → empty: the store was dropped
-	nextKey    = 'c' // → the next free id
+	nameKey  = 'n' // and the name → the id of the store
+	storeKey = 's' // and the id → empty: the store exists
+	nextKey  = 'c' // → the next free id
 )
 
 const maxNameLen = 64
@@ -97,13 +98,13 @@ func Create(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, u
 	}
 	return record.Batch{Ops: []record.Op{
 		put(byName(name), appendID(nil, id)),
-		put(byID(storeKey, id), nil),
+		put(byID(id), nil),
 		put([]byte{nextKey}, appendID(nil, id+1)),
 	}}, id, nil
 }
 
-// Drop returns the batch that drops a store. The batch is right only if none of its keys
-// changed after s (spec CT4).
+// Drop returns the batch that drops a store and removes its data. The batch is right
+// only if none of its keys changed after s (spec CT4).
 func Drop(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, error) {
 	id, err := Lookup(ctx, s, name)
 	if err != nil {
@@ -111,8 +112,8 @@ func Drop(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, err
 	}
 	return record.Batch{Ops: []record.Op{
 		del(byName(name)),
-		del(byID(storeKey, id)),
-		put(byID(droppedKey, id), nil),
+		del(byID(id)),
+		{Type: record.OpRemoveStore, DBID: userDB, StoreID: id},
 	}}, nil
 }
 
@@ -123,7 +124,7 @@ func validName(name string) bool {
 
 func byName(name string) []byte { return append([]byte{nameKey}, name...) }
 
-func byID(kind byte, id uint32) []byte { return appendID([]byte{kind}, id) }
+func byID(id uint32) []byte { return appendID([]byte{storeKey}, id) }
 
 func appendID(dst []byte, id uint32) []byte { return binary.BigEndian.AppendUint32(dst, id) }
 

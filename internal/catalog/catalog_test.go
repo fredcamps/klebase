@@ -109,7 +109,7 @@ func TestBatches(t *testing.T) {
 	if want := (record.Batch{Ops: []record.Op{
 		op(record.OpDelete, "na", ""),
 		op(record.OpDelete, "s\x00\x00\x01\x02", ""),
-		op(record.OpPut, "d\x00\x00\x01\x02", ""),
+		{Type: record.OpRemoveStore, DBID: 1, StoreID: 0x102},
 	}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("drop = %v, want %v", got, want)
 	}

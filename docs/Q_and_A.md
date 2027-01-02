@@ -545,8 +545,8 @@ read at X is one seek: the first version with `begin_lsn ≤ X`.
 <details><summary>Answer</summary>
 
 `db_id ‖ store_id ‖ space` keeps all of one store's data, primary records
-and secondary index entries, in one contiguous key range. Dropping or
-sweeping a store is then one range, and a scan of one store never crosses
+and secondary index entries, in one contiguous key range. Dropping
+a store is then one cut, and a scan of one store never crosses
 into another.
 </details>
 
@@ -605,9 +605,10 @@ up to the horizon it received through `SetHorizon`.
 ### 53. Why are store ids never reused? (M3)
 <details><summary>Answer</summary>
 
-A dropped store's versions may still exist until the sweep removes them. A
-new store with the same id would suddenly "see" those old versions. Ids
-come from a counter, so a new store always starts empty.
+A client may have looked up the id just before the drop. With a reused id, its
+next write would land in a different, new store. With a new id, the old one
+does not exist anymore, so the commit is refused. Ids come from a counter in
+the catalog.
 </details>
 
 ### 54. Why do SDK transactions need no Begin RPC, and what anomaly remains? (M4a)

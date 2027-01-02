@@ -289,7 +289,7 @@ terms `catalog` sits below the sequencer.
    reads     local, any node: one mvcc snapshot; Get and Scan at X, no locks
    remote    pkg/client routes writes → primary, reads → any node with AT_LEAST; the
              replica executes the primary's frames with the same mvcc.Apply
-   tasks     GC and drop sweeps as budgeted maintenance steps; checkpoints in the background
+   tasks     GC as budgeted maintenance steps; checkpoints in the background
         │
         ▼
 4. STORAGE ENGINE                                                (blueprint tiers 3 and 4)
@@ -521,8 +521,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
         horizon of the last applied SetHorizon op, on every node
      5. ack each client with token = its LSN
   B) MAINTENANCE TASK STEP
-     Task.Step(budget) for GC, drop sweeps and (after M5) index backfill; each task resumes from its
-     own cursor, processes ≤ N keys or ~200 µs, then yields to client groups
+     GC and (after M5) index backfill: each resumes from its own cursor, looks at ≤ 256
+     entries, then yields to client groups
   Checkpoints need no step here: taking the current Snapshot is one atomic read, and the
   file is written by another goroutine (internal/node)
 
@@ -560,6 +560,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
            horizon u64 ] (no key), alone in its batch and taking that batch's LSN; until
            M3 it is an unknown type (ErrCorrupt). From M3, mvcc.Apply publishes the horizon
            and errors on one that goes backwards or exceeds its batch's LSN
+           RemoveStore = 4 (M3): [ type | db_id | store_id ] (no key), never the only op of its
+           batch. mvcc.Apply removes every entry of the store
            an unknown type, batch_count = 0 or op_count = 0 is corruption (ErrCorrupt)
    all integers are big-endian (WAL, keys, checkpoints); len ≤ max_frame_bytes = 8 MiB, a
    format constant (never a setting), checked before any allocation
@@ -665,19 +667,20 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
                enc(attr_val) ≤ 1 KiB: a Put whose indexed attribute exceeds it → INVALID_ARGUMENT
    ⇒ byte order = database, store, space, then user_key ascending, newest version first
    ⇒ primary and secondary entries share one tree and never collide; one store is one
-     contiguous range, so DropStore sweeps a single prefix
+     contiguous range, so DropStore cuts out a single range
    db_id: 0 = system database, 1 = the one user database; more databases later need no
      format change
    e.g. enc("a") = 61 00 01  <  enc("ab") = 61 62 00 01
 
   Stores (namespaces)
    • catalog in the system database (db_id 0): store name → store_id, and one
-     entry for each id that exists or was dropped (docs/specs/catalog.md); ids come from
+     entry for each id that exists (docs/specs/catalog.md); ids come from
      a counter and are never reused, so a new store never sees an old one's versions
    • every read and write is confined to its db_id ‖ store_id prefix; indexes belong to a store
    • names resolve at applied_lsn, data is read at X; stores cannot be renamed
-   • DropStore: one Batch marks it dropped (invisible at once); a sweep task then deletes its
-     prefix. Everything shares one WAL, one LSN sequence and one sequencer
+   • DropStore: one Batch removes its catalog entries and its whole range (RemoveStore), at
+     every LSN: only data of existing stores time-travels. Everything shares one
+     WAL, one LSN sequence and one sequencer
 
   Writes (index entries only after M5)
    • Put(K, v) at lsn L: insert primary (K, L) → v; for each index i insert (i, attr_i(v), K, L)
@@ -691,7 +694,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    gc_horizon = lsn_at(now − retention); Stage 2: min(that, oldest registered X)
    the primary logs each advance as a SetHorizon op; a replica never computes a horizon of its
    own: it publishes gc_horizon only from applied SetHorizon ops and runs local GC up to it
-   invariant: Apply() is the only change driven by the log. GC, drop sweeps and backfill are
+   invariant: Apply() is the only change driven by the log. GC and backfill are
    not logged, so they may never change a read at any X ≥ the published gc_horizon
    for each key K under the cursor:
      keep every version newer than the horizon, plus the newest version ≤ the horizon;
@@ -788,7 +791,7 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 |---|---|---|
 | 1 | WAL framing and recovery (one segment; rotation in week 3), op type tags, plus a `internal/sim` filesystem with torn writes and failed fsyncs (decoder fuzzing: week 2) | A crash-loop test over 10,000 seeds loses no acknowledged frame |
 | 2 | Copy-on-write B+tree, key encoding with `db_id ‖ store_id` prefixes, visibility rules, snapshot reads, context cancellation; WAL decoder fuzzing | Oracle check 3 passes against the reference model; a Scan with a cancelled context stops with `ctx.Err()`; fuzzing finds no panic |
-| 3 | Sequencer with group commit and OCC, Batch rules, maintenance tasks (GC, drop sweeps), checkpoints, WAL rotation, stores | Oracle checks 1, 2, 5, 7, 9 and 10 pass |
+| 3 | Sequencer with group commit and OCC, Batch rules, maintenance tasks (GC), checkpoints, WAL rotation, stores | Oracle checks 1, 2, 5, 7, 9 and 10 pass |
 | 4 | M4a + M4b: Connect-RPC API, users, grants and session tokens, SDK Conn and Session, limits, config file, graceful shutdown, SDK transactions | Oracle checks 11 and 12 pass |
 | 5 | BFF (`bff.v1`, `--demo`), Web IDE, metrics, README and one benchmark, then the demo | A 3-minute demo video |
 | M5+ | `WatchWAL`, the replica, re-seeding, promote, AT_LEAST reads; then indexes | Oracle checks 6, 11 and 12 pass with the link faults turned on; then 4 and 8 |
@@ -815,7 +818,7 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 8. **Why stores are key prefixes.** One WAL, one LSN sequence and one sequencer serve every
    store, so commit, replication and recovery do not change; the catalog lives in the same
    tree and gets MVCC and replication for free. Store ids are never reused, so a drop is one
-   catalog write plus a prefix sweep, and a re-created name never sees old data. The key
+   batch with a catalog write and a range cut, and a re-created name never sees old data. The key
    keeps a `db_id`, so databases can be added later without a format change.
 9. **Why users live in the database and the BFF only routes.** Users and grants in db 0 get
    MVCC, replication and recovery for free, and one set of rules covers every client: Go
@@ -907,7 +910,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 1 | `gc_horizon` and the time index live only in memory; a restart forgets what GC removed | M3 | Horizon in the checkpoint header and the SetHorizon op (type 3, reserved in M1, added in M3); time index from each frame's `commit_unix_ms` |
 | 2 | Value format unspecified, yet indexes need `attr_i(v)` and db 0 holds structured values | M3 / after M5 | M3: internal codec for db 0 values; after M5: typed, order-preserving attribute encoding |
 | 3 | Index lifecycle: no CreateIndex, no definitions in the catalog, no backfill | After M5 | Index ids never reused, `created_lsn`, backfill as sequencer steps |
-| 4 | Drop vs time travel: the sweep removes versions above the horizon; names resolve at `applied_lsn` | M3 | State "the catalog is current, only data time-travels"; exempt dropped prefixes |
+| 4 | Drop vs time travel: the sweep removes versions above the horizon; names resolve at `applied_lsn` | M3 | State "the catalog is current, only data time-travels"; a drop removes all versions at once (docs/specs/catalog.md) |
 | 5 | Closed: db 0 has no name, so no store name resolves to it | — | — |
 | 6 | System stores in db 0 have no fixed ids | M3 | Reserve store ids (1 catalog, 2 users and grants) |
 | 7 | Checkpoint contents unspecified (all kept versions? index entries?) | M3 | Every tree entry, both spaces, plus the horizon |
@@ -933,7 +936,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 27 | The time index does not survive a checkpoint: replay starts at checkpoint_lsn + 1, and a re-seeded replica has only the checkpoint | M3 | Store the (lsn, time) samples in the checkpoint header |
 | 28 | The SDK follows a server-supplied `advertise_addr` with the bearer token: a spoofed node harvests tokens, and the BFF becomes an SSRF relay | M5+ | `Conn` redirects only to addresses it was configured with |
 | 29 | The node's per-address Login limit sees every BFF user as one address, so one attacker locks out all BFF logins; a per-user lockout lets anyone lock out `admin`; behind an Ingress the BFF's own per-IP limits see every user as the proxy's address, or trust a spoofable `X-Forwarded-For` | M4b / M5 | On the node: a cap on concurrent PBKDF2 checks and a per-user delay, never a lockout; per-IP limits stay in the BFF, which trusts `X-Forwarded-For` only from a configured proxy |
-| 30 | Replica GC and drop sweeps have no runner: maintenance tasks live in `sequencer`, which `replica` may not import, so a replica either grows without bound or breaks the dependency rule | M5+ | Move the task steps into `mvcc`, or let `server` drive one shared task runner on both roles |
+| 30 | Replica GC has no runner (a drop needs none: it is in the log): maintenance tasks live in `sequencer`, which `replica` may not import, so a replica either grows without bound or breaks the dependency rule | M5+ | Move the task steps into `mvcc`, or let `server` drive one shared task runner on both roles |
 | 31 | No package owns a node's lifecycle: startup recovery (checkpoint + WAL replay), the checkpoint writer and WAL retention need `wal`, `mvcc`, `checkpoint` and the sequencer, and only `server` may combine them | M3 | A small `internal/node` (imports `wal`, `mvcc`, `checkpoint`, `sequencer`, `internal/sim`) that `server` wraps; it also runs row 30's tasks |
 | 32 | The M9 archive is underspecified: with the object store down, retention can never delete a segment, so the WAL grows without a cap; `internal/sim` is standard library only, so an S3 implementation cannot live there; after a promote the archive holds two histories for the same LSNs | M9 | Cap local WAL at `max_wal_bytes` and stop accepting writes past it (never delete unarchived data); the `ObjectStore` interface and its local and simulated versions in `internal/sim`, the S3 adapter in its own package; object names carry the timeline, and restore follows one timeline history |
 | 33 | Replication RPCs (WatchWAL, FetchCheckpoint, AckWAL) share the client port, so an Ingress to the primary exposes them; the replica sends its static token to whatever answers `primary_addr` | M5+ | A second listener for ops RPCs, never behind the Ingress; the primary proves itself (mutual TLS or a challenge) before the replica sends its token |

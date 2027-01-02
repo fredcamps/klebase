@@ -16,7 +16,7 @@ below the horizon.
 Not here:
 - the (LSN, clock time) index for the time slider, and storing it in the checkpoint
   (known issue 27): a separate step of M3. GC never uses it (GC-D3)
-- the list of stores and the sweep of a dropped store (next)
+- the list of stores, and removing a dropped store, which needs no GC (catalog.md)
 - index entries (after M5)
 
 ## The horizon op

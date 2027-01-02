@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fredcamps/klebase/internal/catalog"
+	"github.com/fredcamps/klebase/internal/keys"
 	"github.com/fredcamps/klebase/internal/node"
 	"github.com/fredcamps/klebase/internal/record"
 	"github.com/fredcamps/klebase/internal/sequencer"
@@ -58,6 +59,56 @@ func TestStoresSurviveARestart(t *testing.T) {
 		createStore(t, n, "orders", 3)
 		stop(t, n)
 	})
+}
+
+// Catalog spec test 6 (CT10, CT12): a drop removes the data, and a restart does not bring it
+// back, from the log alone and from a checkpoint before the drop.
+func TestDroppedDataStaysGone(t *testing.T) {
+	for _, checkpoint := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			mem := sim.NewMemFS(1)
+			n, _ := start(t, mem)
+			createStore(t, n, "users", 1)
+			createStore(t, n, "orders", 2)
+			other := put("keep")
+			other.Ops[0].StoreID = 2
+			if _, err := n.Submit(t.Context(), other); err != nil {
+				t.Fatal(err)
+			}
+			commit(t, n, 300)
+			if checkpoint {
+				sleep(5 * time.Minute)
+				wantList(t, mem, 303)
+			}
+			if err := n.DropStore(t.Context(), "users"); err != nil {
+				t.Fatal(err)
+			}
+			wantEntries(t, n, 0, 1)
+			stop(t, n)
+			n, _ = start(t, mem)
+			wantEntries(t, n, 0, 1)
+			stop(t, n)
+		})
+	}
+}
+
+// wantEntries expects this many versions in each store of db 1, from store 1 on.
+func wantEntries(t *testing.T, n *node.Node, want ...int) {
+	t.Helper()
+	got := make([]int, len(want))
+	it := n.Snapshot().Entries(t.Context())
+	for it.Next() {
+		p, err := keys.ParsePrimary(it.Key())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.DB == 1 {
+			got[p.Store-1]++
+		}
+	}
+	if it.Err() != nil || !slices.Equal(got, want) {
+		t.Errorf("entries %v, %v; want %v", got, it.Err(), want)
+	}
 }
 
 // Catalog spec test 3 (CT3-CT5): of many clients at once, each new name gets its own id, and

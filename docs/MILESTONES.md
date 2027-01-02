@@ -93,7 +93,7 @@ yet; the Watch and DeleteRange gaps are planned as stretch work in M10.
 | Gap | Why the orchestrator needs it | Candidate |
 |---|---|---|
 | Client change feed: `Watch(store, prefix, from_lsn)`, filtered by grants | Scheduler and workers react to state changes without polling | M10 |
-| `DeleteRange` (or prefix delete) inside a store, logged in the WAL (a new op type or tombstones; the drop sweep is unlogged and cannot be reused) | The tree is in memory until M6; run history must be deleted; memory frees only after the retention | M10 |
+| `DeleteRange` (or prefix delete) inside a store, logged in the WAL (a new op type; the tree can already cut out a range, and `RemoveStore` logs it for a whole store) | The tree is in memory until M6; run history must be deleted; memory frees only after the retention | M10 |
 | RangeScan page size and continuation-token shape (paging itself is planned in M4a); the token carries `read_at` and the timeline | Listing thousands of runs page by page; a listing longer than the retention gets `OUT_OF_RANGE` | M4a |
 
 Usable from M4b behind a TLS proxy (M4a if everything runs on one host); polling works
@@ -350,8 +350,8 @@ Deliverables
       duplicate keys → `INVALID_ARGUMENT`; all-or-nothing
 - [x] Validation against committed state ∪ writes earlier in the same group
 - [x] `applied_lsn` published only after a whole group is applied
-- [ ] Maintenance tasks in the sequencer (`Task.Step(budget)`): GC and drop
-      sweeps, each with its own cursor, ≤ N keys or ~200 µs
+- [x] GC in the sequencer, in steps of at most 256 entries with a cursor (a dropped store
+      needs no steps: docs/specs/catalog.md, CT-D2)
 - [ ] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
 - [x] Copy-on-write delete; empty nodes removed, small nodes not merged (done in M2)
 - [x] Time index rebuilt from each frame's `commit_unix_ms`, and saved in the checkpoint
@@ -384,8 +384,8 @@ Deliverables
       whose tombstone GC dropped fails `expected_version` (ABORTED) and passes
       `must_not_exist`)
 - [ ] Catalog in the system database (db_id 0): CreateStore, DropStore, ListStores in
-      the one user database (db_id 1); store ids never reused; a sweep task deletes a
-      dropped store's prefix
+      the one user database (db_id 1); store ids never reused; the drop batch removes
+      the data of the store
 
 Done when
 - Oracle checks pass: no lost acknowledged write, batches all-or-nothing,
@@ -746,7 +746,7 @@ Open questions (decide before M10 starts)
   (docs/specs/broker.md); `Watch` later feeds it database changes
 
 Review questions
-1. Why must DeleteRange be logged, when the drop sweep is not?
+1. Why must DeleteRange be logged, when GC is not?
 2. What does a cross-store Batch cost, given that every store shares one WAL and one
    sequencer?
 3. Why do leases and TTLs stay in the client?

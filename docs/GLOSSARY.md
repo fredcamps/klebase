@@ -349,7 +349,7 @@ order equals the order you want, which is what makes range scans work.
 **Key prefix.** Bytes put in front of every key to keep groups of keys apart.
 Klebase uses `db_id ‖ store_id ‖ space`.
 *Example:* every key of store 7 starts with `00000001 00000007 01`, so the
-whole store is one contiguous range, and dropping it sweeps one range.
+whole store is one contiguous range, and dropping it cuts out one range.
 
 **Space tag.** One byte after the store prefix that separates primary
 records (`0x01`) from index entries (`0x02`, after M5).
@@ -368,7 +368,7 @@ key range inside the single tree.
 *Example:* store "users" holds `user:42`; store "orders" holds `order:7`.
 The same key in two stores never collides.
 
-**Catalog.** The list of stores (name → id, live or dropped), kept in the
+**Catalog.** The list of stores (name → id), kept in the
 tree itself, so it is logged, versioned and replicated like normal data.
 
 **System database (db 0).** The hidden part of the tree where the catalog
@@ -526,10 +526,11 @@ Klebase SDK. The caller decides whether to retry after `ABORTED`.
 
 **Maintenance task.** Background work done by the sequencer in small steps
 (at most N keys or about 200 µs each), so client writes never wait long.
-GC, drop sweeps and index backfill are maintenance tasks.
+GC and index backfill (after M5) are maintenance tasks.
 
-**Drop sweep.** After `DropStore`, the store disappears at once (one catalog
-write); a maintenance task then deletes its key range little by little.
+**`RemoveStore`.** The log op that removes all data of a dropped store. It is in
+the same batch as the catalog change, and the tree cuts out the whole key range
+in one step by copying only its two edges.
 
 **Secondary index.** An extra sorted list that finds records by a field
 instead of by key (after M5).

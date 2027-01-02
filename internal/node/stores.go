@@ -24,7 +24,7 @@ func (n *Node) CreateStore(ctx context.Context, name string) (id uint32, err err
 	return id, nil
 }
 
-// DropStore drops a store. It returns catalog.ErrNotFound if no store has this name. Other
+// DropStore drops a store and removes its data. It returns catalog.ErrNotFound if no store has this name. Other
 // errors are those of Submit. A drop cannot be undone.
 func (n *Node) DropStore(ctx context.Context, name string) error {
 	err := n.changeCatalog(ctx, func(s *mvcc.Snapshot) (record.Batch, error) {
@@ -47,11 +47,14 @@ func (n *Node) changeCatalog(ctx context.Context, build func(*mvcc.Snapshot) (re
 		if err != nil {
 			return err
 		}
-		conds := make([]sequencer.Condition, len(b.Ops))
-		for i, op := range b.Ops {
-			conds[i] = sequencer.Condition{
-				Check: sequencer.UnmodifiedSince, DBID: op.DBID, StoreID: op.StoreID, Key: op.Key, LSN: lsn,
+		var conds []sequencer.Condition
+		for _, op := range b.Ops {
+			if op.Type == record.OpRemoveStore {
+				continue // it has no key
 			}
+			conds = append(conds, sequencer.Condition{
+				Check: sequencer.UnmodifiedSince, DBID: op.DBID, StoreID: op.StoreID, Key: op.Key, LSN: lsn,
+			})
 		}
 		if _, err = n.seq.Submit(ctx, b, conds...); !errors.Is(err, sequencer.ErrAborted) {
 			return err

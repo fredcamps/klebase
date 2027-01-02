@@ -77,11 +77,16 @@ func (d *DB) Apply(g record.Group) error {
 	for _, batch := range g.Batches {
 		lsn++
 		for _, op := range batch.Ops {
-			if op.Type == record.OpSetHorizon {
+			switch op.Type {
+			case record.OpSetHorizon:
 				if op.Horizon < horizon || op.Horizon > lsn {
 					return fmt.Errorf("%w: horizon %d at LSN %d, after horizon %d", ErrCorrupt, op.Horizon, lsn, horizon)
 				}
 				horizon = op.Horizon
+				continue
+			case record.OpRemoveStore: // all versions, also above the horizon (catalog spec, CT10)
+				start, end := keys.StoreRange(op.DBID, op.StoreID)
+				muts = append(muts, engine.Mutation{Key: start, End: end, Delete: true})
 				continue
 			}
 			value, err := encodeValue(op)
