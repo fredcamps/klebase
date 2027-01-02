@@ -383,7 +383,7 @@ Deliverables
       a live newest version with begin_lsn < gc_horizon passes `expected_version`; a key
       whose tombstone GC dropped fails `expected_version` (ABORTED) and passes
       `must_not_exist`)
-- [ ] Catalog in the system database (db_id 0): CreateStore, DropStore, ListStores in
+- [x] Catalog in the system database (db_id 0): CreateStore, DropStore, ListStores in
       the one user database (db_id 1); store ids never reused; the drop batch removes
       the data of the store
 

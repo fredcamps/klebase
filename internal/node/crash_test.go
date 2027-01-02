@@ -179,8 +179,8 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		}
 		wantSamplesKept(t, n.Snapshot(), samples, 0)
 		last := uint64(len(history))
-		wantState(t, n, history, last)
-		wantState(t, n, history, rng.Uint64N(last+1))
+		wantState(t, n, 1, history, last)
+		wantState(t, n, 1, history, rng.Uint64N(last+1))
 
 		for range rng.IntN(16) {
 			fail := 0
@@ -388,12 +388,15 @@ func randomBatch(rng *rand.Rand) record.Batch {
 	return b
 }
 
-// wantState compares a scan at lsn with the first lsn batches applied to a map.
-func wantState(t *testing.T, n *node.Node, history []record.Batch, lsn uint64) {
+// wantState compares a scan of a store at lsn with the first lsn batches applied to a map.
+func wantState(t *testing.T, n *node.Node, store uint32, history []record.Batch, lsn uint64) {
 	t.Helper()
 	want := map[string]string{}
 	for _, b := range history[:lsn] {
 		for _, op := range b.Ops {
+			if op.StoreID != store {
+				continue
+			}
 			if op.Type == record.OpDelete {
 				delete(want, string(op.Key))
 			} else {
@@ -403,9 +406,9 @@ func wantState(t *testing.T, n *node.Node, history []record.Batch, lsn uint64) {
 	}
 	s := n.Snapshot()
 	defer s.Release()
-	it, err := s.Scan(t.Context(), 1, 1, nil, nil, lsn)
+	it, err := s.Scan(t.Context(), 1, store, nil, nil, lsn)
 	if err != nil {
-		t.Errorf("scan at %d: %v", lsn, err)
+		t.Errorf("scan of store %d at %d: %v", store, lsn, err)
 		return
 	}
 	got := map[string]string{}
@@ -413,6 +416,6 @@ func wantState(t *testing.T, n *node.Node, history []record.Batch, lsn uint64) {
 		got[string(it.Key())] = string(it.Value())
 	}
 	if err := it.Err(); err != nil || !maps.Equal(got, want) {
-		t.Errorf("state at LSN %d: %d keys, %v; want %d keys", lsn, len(got), err, len(want))
+		t.Errorf("store %d at LSN %d: %d keys, %v; want %d keys", store, lsn, len(got), err, len(want))
 	}
 }

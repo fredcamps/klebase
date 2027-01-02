@@ -1,6 +1,6 @@
 # Spec: the catalog and dropped stores (M3)
 
-Status: draft · Milestone: M3 · Source: docs/MILESTONES.md "M3", known issues 2, 4, 6 and 54
+Status: done (2027-01-02) · Milestone: M3 · Source: docs/MILESTONES.md "M3", known issues 2, 4, 6 and 54
 
 ## Goal
 
