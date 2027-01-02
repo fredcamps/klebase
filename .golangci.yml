@@ -75,6 +75,25 @@ linters:
             - github.com/fredcamps/klebase/internal/sequencer$
             - github.com/fredcamps/klebase/internal/sim$
             - github.com/fredcamps/klebase/internal/wal$
+        client: # never internal/
+          list-mode: strict
+          files: ["**/pkg/client/*.go", "!$test"]
+          allow:
+            - $gostd
+            - connectrpc.com/connect/v2
+            - github.com/fredcamps/klebase/gen/klebase/v1
+        server:
+          list-mode: strict
+          files: ["**/internal/server/*.go", "!$test"]
+          allow:
+            - $gostd
+            - connectrpc.com/connect/v2
+            - github.com/fredcamps/klebase/gen/klebase/v1
+            - github.com/fredcamps/klebase/internal/catalog$
+            - github.com/fredcamps/klebase/internal/mvcc$
+            - github.com/fredcamps/klebase/internal/node$
+            - github.com/fredcamps/klebase/internal/record$
+            - github.com/fredcamps/klebase/internal/sequencer$
         sequencer:
           list-mode: strict
           files: ["**/internal/sequencer/*.go", "!$test"]

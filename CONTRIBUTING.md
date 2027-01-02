@@ -41,6 +41,7 @@ make all                                 # fmt, vet, test
 | `make race` | tests with the race detector | yes |
 | `KLEBASE_SEEDS=10000 go test -count=1 ./internal/...` | crash loops and model tests with 10,000 seeds (200 without the variable) | yes |
 | `go test -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime 20s ./internal/wal` | one of the three decoder fuzz tests | yes |
+| `make generate` | writes `gen/` from `proto/`; commit the result | yes |
 | `make cover` | coverage summary | no |
 | `make lint` | `golangci-lint` on the root module (`make deps` installs it; CI also lints `bff/`) | yes |
 

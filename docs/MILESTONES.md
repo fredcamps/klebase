@@ -424,7 +424,7 @@ every answered write is still there.
 Deliverables (spec: [specs/api.md](specs/api.md); each part ends with something that runs)
 
 Part 1: one thin path
-- [ ] `proto/klebase/v1` and the public generated code in `gen/klebase/v1`; CI checks that it is
+- [x] `proto/klebase/v1` and the public generated code in `gen/klebase/v1`; CI checks that it is
       up to date; import rules for `internal/server`, `gen` and `pkg/client` (never `internal/`)
 - [x] `MustExist` in the sequencer; Get returns the version
 - [ ] `internal/server`: CreateStore, Batch and Get, with the fixed limits, on HTTP/1.1 and h2c

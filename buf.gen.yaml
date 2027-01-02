@@ -1,0 +1,10 @@
+# make generate. The generators run at the versions of go.mod.
+version: v2
+clean: true
+plugins:
+  - local: [go, run, google.golang.org/protobuf/cmd/protoc-gen-go]
+    out: gen
+    opt: paths=source_relative
+  - local: [go, run, connectrpc.com/connect/v2/cmd/protoc-gen-connect-go]
+    out: gen
+    opt: paths=source_relative

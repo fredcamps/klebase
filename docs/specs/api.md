@@ -13,33 +13,9 @@ Not here:
 
 ## API
 
-```proto
-service KlebaseService {
-  rpc CreateStore(CreateStoreRequest) returns (CreateStoreResponse);
-  rpc Batch(BatchRequest) returns (BatchResponse);  // the only way to write data
-  rpc Get(GetRequest) returns (GetResponse);
-  // part 3: DropStore, ListStores, RangeScan · part 5: Status, Health
-}
-
-message BatchRequest  { string store = 1; repeated Condition conditions = 2; repeated Write writes = 3; }
-message Write         { bytes key = 1; oneof op { bytes put = 2; Delete delete = 3; } }
-message Delete        {}
-message Condition {
-  bytes key = 1;
-  oneof check {
-    Exists must_exist = 2;
-    NotExists must_not_exist = 3;
-    uint64 expected_version = 4;
-    uint64 unmodified_since = 5;
-  }
-}
-message Exists        {}
-message NotExists     {}
-message BatchResponse { uint64 lsn = 1; }            // also the version of every key written
-message GetRequest    { string store = 1; bytes key = 2; optional uint64 read_at = 3; }
-message GetResponse   { bool found = 1; bytes value = 2; uint64 version = 3; uint64 read_lsn = 4; }
-message NotSaved      {}                             // error detail, see W3
-```
+The messages are in `proto/klebase/v1/klebase.proto`. `Batch` is the only way to write data. Part 1
+has CreateStore, Batch and Get; part 3 adds DropStore, ListStores and RangeScan; part 5 adds
+Status and Health. In GetResponse, version 0 means that the key does not exist (mvcc.md, V4).
 
 ```go
 // in pkg/client (Go names are proposals)
@@ -149,7 +125,10 @@ Parts 3 to 5 get their criteria before their code. Part 4 includes oracle check 
 ## Decisions
 
 - A-D1 (2027-01-02): one thin path first, then the rest in parts.
-- A-D2 (2027-01-02): Connect-RPC and Protobuf, only in `gen/`, `pkg/client` and `internal/server`.
+- A-D2 (2027-01-02): Connect-RPC v2 and Protobuf, only in `gen/`, `pkg/client` and
+  `internal/server`. In v2, an interceptor can check the login before the message is read (issue
+  46); v1 needs HTTP middleware for that. Version 2.1.0, because 2.2.0 adds a WebSocket library
+  that nobody needs here.
   `buf` runs with `go run` at a fixed version, and the generated code is committed.
 - A-D3 (2027-01-02): only Batch writes data (closes issue 50 for M4a).
 - A-D4 (2027-01-02): fixed limits (closes issues 13 and 38). A limit can grow later without

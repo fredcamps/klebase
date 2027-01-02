@@ -1,0 +1,76 @@
+// The network API of Klebase. Rules and limits: docs/specs/api.md.
+//
+// Never change the number or the type of a field, and never use a number again: old clients
+// would read wrong data.
+syntax = "proto3";
+
+package klebase.v1;
+
+option go_package = "github.com/fredcamps/klebase/gen/klebase/v1;klebasev1";
+
+// KlebaseService is one node.
+service KlebaseService {
+  // CreateStore creates an empty store. ALREADY_EXISTS if the name is used.
+  rpc CreateStore(CreateStoreRequest) returns (CreateStoreResponse);
+  // Batch writes all of its writes, or none. It is the only way to write data. ABORTED if a
+  // condition is false.
+  rpc Batch(BatchRequest) returns (BatchResponse);
+  // Get reads one key.
+  rpc Get(GetRequest) returns (GetResponse);
+}
+
+message CreateStoreRequest {
+  string name = 1; // 1 to 64 characters of a-z, 0-9, _ and -
+}
+
+message CreateStoreResponse {}
+
+message BatchRequest {
+  string store = 1;
+  repeated Condition conditions = 2; // all must be true just before the batch is written
+  repeated Write writes = 3; // at least one; each key at most once
+}
+
+// Condition is what a batch expects of the newest version of one key.
+message Condition {
+  bytes key = 1;
+  oneof check {
+    Exists must_exist = 2;
+    NotExists must_not_exist = 3;
+    uint64 expected_version = 4; // the key exists, and this is its version
+    uint64 unmodified_since = 5; // no version, also no delete, is newer than this LSN
+  }
+
+  message Exists {}
+  message NotExists {}
+}
+
+// Write changes one key.
+message Write {
+  bytes key = 1;
+  oneof op {
+    bytes put = 2; // the new value; it can be empty
+    Delete delete = 3;
+  }
+
+  message Delete {}
+}
+
+message BatchResponse {
+  uint64 lsn = 1; // also the version of every key that the batch wrote
+}
+
+message GetRequest {
+  string store = 1;
+  bytes key = 2;
+  optional uint64 read_at = 3; // the LSN to read at; the newest one if it is not set
+}
+
+message GetResponse {
+  bytes value = 1;
+  uint64 version = 2; // 0 if the key does not exist
+  uint64 read_lsn = 3; // the LSN of the read
+}
+
+// NotSaved is an error detail of Batch and CreateStore: the write is certainly not saved.
+message NotSaved {}
