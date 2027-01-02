@@ -817,7 +817,7 @@ two from M5+), on loopback only, and adds the kill and restart buttons for super
 and from M5+ also promote.
 
 **`klebase.conf` and secret files.** The config file (one `key = value` per
-line; flags override it). The first admin password, the HMAC key and the
+line; there are no flags for settings). The first admin password, the HMAC key and the
 replica token live in separate files that it names, readable only by their
 owner.
 

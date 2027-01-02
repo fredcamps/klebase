@@ -91,6 +91,14 @@ The process
   `localhost` is the only name that counts as loopback: DNS can move any other one. Other programs
   and users on the same machine are not stopped (issue 40).
 
+The config file
+- F1. `klebase FILE` reads one `key = value` per line. `data_dir` is required and must exist;
+  `listen` is `localhost:7070` if it is not set. A `#` at the start of a line or after a space
+  starts a comment. A relative `data_dir` starts at the working directory.
+- F2. An unknown key, a key set twice and a key without a value are errors, with the line number.
+- F3. The file is the only source of settings. There are no flags, and the file is the only
+  argument; anything else ends the program with the usage text and exit code 2.
+
 Transactions (part 4)
 - X1. The first read gives the read LSN, and all later reads use it. Writes stay in the SDK.
 - X2. Commit sends one Batch with `unmodified_since` for the keys it read.
@@ -117,6 +125,8 @@ Part 1
    In one group, an update after an insert commits, and one after a delete does not (A4).
 3. At each limit of A2 the request works; one more is refused, and the node has no new LSN.
 4. An address that is not loopback, a foreign `Host` and a foreign origin are refused (P3).
+   4a. SIGINT and SIGTERM end the program without an error, and the next start has the data (P1).
+   4b. Each mistake in the config file is refused, with its line (F1, F2), and so is a flag (F3).
 5. Smoke test with the real binary: write, `kill -9`, start again. Every answered write is there.
 
 Part 2
@@ -143,9 +153,14 @@ Parts 3 to 5 get their criteria before their code. Part 4 includes oracle check 
   more false "unknown" answers when a disk is only slow. A restart does not repair a disk.
 - A-D6 (2027-01-02): a transaction without writes sends nothing at Commit.
 - A-D7 (2027-01-02): `MustExist` in the sequencer, in place of Get plus `expected_version`.
+- A-D8 (2027-01-02): the config file comes in part 1, not in part 5. Its keys arrive with the
+  feature that needs them. No flag overrides the file: one place says how a node runs.
+- A-D9 (2027-01-02): a missing `data_dir` is an error. To create it would turn a typing mistake
+  or a missing disk into an empty database. An empty directory still starts a new one.
 
 ## Open, decided with their part
 
 - Part 4: also check keys that were written but not read? The plan says yes, but it aborts more
   often, and a transaction with only writes has no read LSN.
-- Part 5: health checks when all connections are used (issue 35); which settings the config has.
+- Part 5: health checks when all connections are used (issue 35); which settings the config
+  gets for limits.

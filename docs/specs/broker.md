@@ -127,7 +127,7 @@ Files and recovery
   Older segments are deleted only after that copy is synced.
 
 Configuration
-- G1. The broker reads `klebase.conf` (`--config`; flags override it) and uses only keys
+- G1. The broker reads `klebase.conf` (no flags override it) and uses only keys
   that start with `broker.`; an unknown one stops startup. The database ignores
   `broker.*` (its config file arrives in M4a).
 - G2. `broker.data_dir` must not be the database's `data_dir`: the broker refuses to start.

@@ -8,9 +8,9 @@ asynchronous read replica, all tested by deterministic crash simulation.
 > **Status:** work in progress. Built and tested: the log with crash recovery,
 > the tree with old versions, the sequencer with group commit and conditions,
 > checkpoints, with old log files deleted, and garbage collection of old
-> versions, and stores that can be created and dropped. Not built yet: the server
-> (the `klebase` binary only prints a message), users, the SDK, the replica and the
-> web UI. See [milestones](docs/MILESTONES.md).
+> versions, and stores that can be created and dropped. In progress: the
+> server, which can create stores, write batches and read keys, only on localhost.
+> Not built yet: the SDK, users, the replica and the web UI. See [milestones](docs/MILESTONES.md).
 
 ## Why this exists
 

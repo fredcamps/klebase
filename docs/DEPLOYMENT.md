@@ -5,10 +5,11 @@ M5) on Kubernetes. Terms are explained in the [glossary](GLOSSARY.md); the
 exact behaviour is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 > **Status:** the storage part is built (M3): a data directory with its lock, log and
-> checkpoints. The server is not, so nothing here can be run yet. Running locally and with Docker is an
+> checkpoints. In M4a, `klebase klebase.conf` runs one node, with the keys `data_dir`
+> and `listen` only, and only on localhost, because there is no login yet. Docker is an
 > M5 deliverable, with one node; the replica and everything with two nodes come in
-> M5+. Kubernetes is a stretch goal after that. Config key and flag
-> names below are indicative and get fixed in M4a.
+> M5+. Kubernetes is a stretch goal after that. Config key
+> names below are indicative until the feature that needs them is built.
 
 ---
 
@@ -21,7 +22,7 @@ exact behaviour is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | A data directory | Holds the WAL and checkpoints. Everything Klebase must not lose lives here |
 | One TCP port | Serves HTTP/1.1 and h2c for clients and the replica link (M5+) |
 | Secret files | `admin_password_file` (used on the first start of a primary), `hmac_key_file` (the same on every node) and `replica_token_file` (M5+), readable only by their owner (`0400` or `0600`), or Klebase refuses to start |
-| `klebase.conf` | One `key = value` per line; command-line flags override it |
+| `klebase.conf` | One `key = value` per line. The only source of settings: there are no flags for them |
 
 A minimal `klebase.conf` for a primary:
 
@@ -197,7 +198,7 @@ spec:
       containers:
         - name: klebase
           image: klebase:dev
-          args: ["--config=/etc/klebase/klebase.conf", "--node-name=$(POD_NAME)"]
+          args: ["/etc/klebase/klebase.conf"]   # the name of the pod: see the open points
           env:
             - name: POD_NAME
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
@@ -239,7 +240,8 @@ spec:
 Open points in this sketch, to settle in M5+ or later:
 - `GOMEMLIMIT` from the limit is 100% of it; the real manifest should set
   about 90%.
-- `--node-name` and reading the role per node (below) are not designed yet.
+- How each pod gets its own name and role is not designed yet. Settings come only from the
+  config file, so each pod needs its own file, for example from an init container.
 - I'm not sure `defaultMode: 0400` survives `fsGroup`: Kubernetes may make
   secret files group-readable, which makes Klebase refuse to start. Check
   the mode inside a running pod before relying on it.

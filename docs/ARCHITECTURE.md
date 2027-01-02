@@ -455,11 +455,11 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    • replica token (replica_token_file): WatchWAL, AckWAL and FetchCheckpoint only
      (the streams carry every store); compared as SHA-256 digests with subtle.ConstantTimeCompare
    • secret files (admin_password_file, hmac_key_file, replica_token_file) are named in
-     klebase.conf, never flag values; readable by group or others → refuse to start
+     klebase.conf, which never holds the secret itself; readable by group or others → refuse to start
    • Status, Health and /metrics: no token; only counters, LSNs, (lsn, time) samples and the
      role, never store names or keys
 
-  Limits and lifecycle (klebase.conf, one key = value per line; flags override it)
+  Limits and lifecycle (klebase.conf, one key = value per line; the only source of settings)
    • fixed: key 1 KiB, value 1 MiB, 1 000 writes and 1 000 conditions per Batch, message 4 MiB
      (specs/api.md, A2); setting: 1 000 connections; over a limit →
      INVALID_ARGUMENT or RESOURCE_EXHAUSTED, before the sequencer sees it
@@ -870,7 +870,7 @@ in [MILESTONES.md](MILESTONES.md).
 | `internal/server` | Connect handlers, interceptors (session and replica token), metrics | everything above, Connect-RPC, `prometheus/client_golang` |
 | `gen/klebase/v1` | Go code generated from `proto/klebase/v1` (public) | protobuf, Connect-RPC |
 | `pkg/client` | Go SDK: Conn + Session, auth, data, transactions; the only way in | `gen/klebase/v1`, Connect-RPC; never `internal/` |
-| `cmd/klebase` | Server binary: flags, klebase.conf, wiring | `server`, `internal/sim` (the real runtime) |
+| `cmd/klebase` | Server binary: klebase.conf, wiring | `server`, `node`, `btree`, `internal/sim` (the real runtime) |
 
 Rules: only `cmd/klebase` imports `server`; `wal` and `btree` never import `catalog` or `mvcc`;
 `catalog` sits below the sequencer, which checks store liveness at commit; `catalog` and

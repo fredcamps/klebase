@@ -428,7 +428,8 @@ Part 1: one thin path
       up to date; import rules for `internal/server`, `gen` and `pkg/client` (never `internal/`)
 - [x] `MustExist` in the sequencer; Get returns the version
 - [x] `internal/server`: CreateStore, Batch and Get, with the fixed limits, on HTTP/1.1 and h2c
-- [ ] `cmd/klebase`: open, listen on loopback only, stop on SIGINT and SIGTERM
+- [x] `cmd/klebase`: config file with `data_dir` and `listen` (no flags), open, listen on loopback only,
+      stop on SIGINT and SIGTERM
 - [ ] `pkg/client`: `Conn` and `Session` with CreateStore, Put, Update and Get
 - [ ] Smoke test: write, `kill -9`, start again, read
 
@@ -449,7 +450,7 @@ Part 4: transactions
 
 Part 5: running it
 - [ ] Status (counters, LSNs, (lsn, time) samples and the role only) and Health
-- [ ] Config file (`klebase.conf`); flags override it
+- [ ] Settings for the limits in `klebase.conf`
 - [ ] Connection limit that leaves room for health checks (issue 35)
 
 Done when

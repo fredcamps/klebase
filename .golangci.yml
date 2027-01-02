@@ -94,6 +94,15 @@ linters:
             - github.com/fredcamps/klebase/internal/node$
             - github.com/fredcamps/klebase/internal/record$
             - github.com/fredcamps/klebase/internal/sequencer$
+        cmd:
+          list-mode: strict
+          files: ["**/cmd/klebase/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/fredcamps/klebase/internal/btree$
+            - github.com/fredcamps/klebase/internal/node$
+            - github.com/fredcamps/klebase/internal/server$
+            - github.com/fredcamps/klebase/internal/sim$
         sequencer:
           list-mode: strict
           files: ["**/internal/sequencer/*.go", "!$test"]
