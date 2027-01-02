@@ -11,7 +11,7 @@ with answers, are collected in [Q_and_A.md](Q_and_A.md).
 | M0 | Design and repository skeleton | Week 0 | Done |
 | M1 | Write-ahead log and crash simulation | 2026-12-30 | Done (2026-12-27) |
 | M2 | Copy-on-write B+tree and snapshot reads | 2027-01-05 | Done (2026-12-31) |
-| M3 | Sequencer, transactions, GC, checkpoints | No date yet | In progress |
+| M3 | Sequencer, transactions, GC, checkpoints | No date yet | Done (2027-01-02) |
 | M4a | API and Go SDK, one node | After M3 | Not started |
 | M4b | Users, grants and sessions | After M4a | Not started |
 | M5 | Web IDE, metrics, README, then the demo | After M4b | Not started |
@@ -769,3 +769,4 @@ Review questions
 | 2027-01-01 | M3 | Group commit, batch conditions, the rewrite after a failed fsync (issue 22) and log rotation |
 | 2027-01-01 | M3 | Checkpoints, recovery and retention in `internal/node`; GC and the clock index |
 | 2027-01-02 | M3 | Stores, the fast resync scan, full disk, GC steps that follow the writes, and the directory lock; every box is ticked |
+| 2027-01-02 | M3 | Done: one writer with group commit, GC, checkpoints and stores; CI is green |
