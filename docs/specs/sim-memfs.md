@@ -1,7 +1,7 @@
 # Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
 Status: done (2026-12-27; R13 on 2026-12-31, M2; R9 and R18-R21 on 2027-01-01, M3;
-R22 on 2027-01-02, M3)
+R22 and R23 on 2027-01-02, M3)
 · Milestone: M1 · Source: docs/MILESTONES.md "M1"
 deliverables 1 and 3, docs/ARCHITECTURE.md Tier 5
 
@@ -19,7 +19,8 @@ In M1:
 - `OSFS` (real filesystem) and a `crypto/rand` source (real)
 - `MemFS` (simulated, fault-injecting) and a seeded source (simulated)
 
-Not in M1: `Clock`, `Net`, the scheduler, `sim.Runtime` (M3 onwards); the
+Not here: a clock (tests use `testing/synctest`, decided in M3) and `Net`, the replica link
+(M5+). Not in M1: the
 clean-but-readable page model after a failed Sync (added in M3, R18-R20); full disk (added
 in M3, R22);
 the OSFS behaviour suite (deferred, K4).

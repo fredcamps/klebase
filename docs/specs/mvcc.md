@@ -54,7 +54,7 @@ func (s *Snapshot) Release()
 ## Limits
 
 - A scan steps over every version of a key, one by one. GC (M3) keeps histories short.
-- Nothing moves the horizon until the sequencer writes SetHorizon (gc.md, GC4).
+- mvcc never moves the horizon by itself: the sequencer does, with SetHorizon (gc.md, GC4).
 
 ## Decisions
 

@@ -34,7 +34,7 @@ after M5 ships.
 
 One line per feature. Details and done criteria are in the milestone sections below.
 
-### Planned (core)
+### Core (the parts of M1 to M3 are built)
 
 | Feature | Milestone |
 |---|---|
@@ -47,6 +47,7 @@ One line per feature. Details and done criteria are in the milestone sections be
 | Compare-and-set batches, all-or-nothing | M3 |
 | Incremental MVCC garbage collection | M3 |
 | Checkpoints, WAL rotation and retention | M3 |
+| Opening a data directory: lock, recovery from checkpoint and log (`internal/node`) | M3 |
 | Stores: create, drop, list (catalog in the system database) | M3 |
 | Connect-RPC API | M4a |
 | Auth inside the database: users, PBKDF2 passwords, HMAC session tokens, grants per store | M4b |
@@ -370,8 +371,10 @@ Deliverables
       (the failed frame spans a full 4 KiB page of its own, and the test crash drops it)
 - [x] `sim.Clock` and deterministic scheduling (evaluate the standard library's
       `testing/synctest`) for group timers and task budgets; full-disk fault; MemFS rename
-      survives a crash only after a directory Sync
+      survives a crash only after a directory Sync. Result: `testing/synctest` is enough, so
+      there is no `sim.Clock`
 - [x] `internal/node`: startup recovery, checkpoint writer, WAL retention (known issue 31)
+- [x] Lock on the data directory: a second node does not start (docs/specs/node.md, N12)
 - [x] Checkpoints with CRC footer; keep two; recovery = checkpoint + WAL replay
 - [x] WAL rotation at 64 MiB (create, sync file, sync directory; never
       recycled); recovery across segments (a bad frame in an earlier segment is
@@ -764,3 +767,5 @@ Review questions
 | 2026-12-27 | M1 | Done: the crash loop passes 10,000 seeds |
 | 2026-12-31 | M2 | Done: tree, versions, scans, fuzzing and bit flips; CI runs 10,000 seeds on every push |
 | 2027-01-01 | M3 | Group commit, batch conditions, the rewrite after a failed fsync (issue 22) and log rotation |
+| 2027-01-01 | M3 | Checkpoints, recovery and retention in `internal/node`; GC and the clock index |
+| 2027-01-02 | M3 | Stores, the fast resync scan, full disk, GC steps that follow the writes, and the directory lock; every box is ticked |

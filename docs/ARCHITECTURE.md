@@ -18,17 +18,21 @@ table). Every change gets a number, the **LSN**, which grows by one per
 committed batch. The LSN is the version of a record and also a point in time
 you can read from.
 
-There is exactly **one writer**, the sequencer. It collects writes for a
-millisecond or two, checks them for conflicts, and saves the whole group to
-the **write-ahead log** with a single fsync. Only then does it change the
+There is exactly **one writer**, the sequencer. It takes every write that waited
+during the last fsync (there is no timer), checks them for conflicts, and saves the
+whole group to the **write-ahead log** with a single fsync. Only then does it change the
 in-memory **B+tree** and answer the clients.
 
 The tree is **copy-on-write**: a change copies the few nodes on its path and
 creates a new root, while the old root stays intact. Each root is a frozen
 **snapshot**, so readers never take locks. Old versions stay in the tree itself
 (every key carries the LSN that wrote it), so the current snapshot can answer a
-read "as of" any LSN that garbage collection has not removed yet (10 minutes in
-the demo).
+read "as of" any LSN that garbage collection has not removed yet (at least 10
+minutes).
+
+Every 5 minutes, or earlier when the log is large, a **checkpoint** saves the whole tree in
+one file. A restart loads the newest good checkpoint and applies only the log after it.
+Log files that no kept checkpoint needs are deleted.
 
 A **replica** streams the log from the primary and applies it with the same
 code that crash recovery uses, so a replica is "a node that is always
@@ -36,8 +40,9 @@ recovering". If the primary dies, you **promote** the replica by restarting
 it as primary. The replica comes in M5+: until then Klebase runs on one node, and
 everything below about a second node is design.
 
-Everything that touches the disk, the clock or the network goes through
-`internal/sim`. Tests swap in a fake that can crash at any point, so 10,000
+Everything that touches the disk goes through `internal/sim`; the network will too, with the
+replica. Tests swap in a fake disk that can crash at any point, and control the time with Go's
+`testing/synctest`, so 10,000
 random crash scenarios can run, and be replayed exactly, in CI on every push.
 
 ### Example 1: a write, step by step
@@ -305,8 +310,8 @@ terms `catalog` sits below the sequencer.
                          object-store archive (M9) and a raw block device (M8)
         │
         ▼
-   internal/sim: the disk, clock and network, real or simulated; pkg/simrand: randomness (public,
-   so the BFF can share it)  (blueprint tier 5)
+   internal/sim: the disk, real or simulated (the network with the replica, M5+);
+   pkg/simrand: randomness (public, so the BFF can share it)  (blueprint tier 5)
 ```
 
 | Layer | Component | Klebase | When |
@@ -339,7 +344,9 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
 | Log frames and recovery | `internal/record`, `internal/wal` | M1 |
 | Sorted keys and the tree | `internal/keys`, `internal/engine`, `internal/btree` | M2 |
 | Versions, snapshots, time travel | `internal/mvcc` | M2 |
-| One writer, conflicts, GC, checkpoints | `internal/sequencer`, `internal/checkpoint` | M3 |
+| One writer, conflicts, GC | `internal/sequencer` | M3 |
+| Stores and dropping them | `internal/catalog` | M3 |
+| Opening a directory: lock, checkpoints, recovery, old files | `internal/node`, `internal/checkpoint` | M3 |
 | API, users and sessions, replica | `internal/server`, `internal/auth`, `internal/replica` | M4a, M4b, M5+ |
 | The only way into the database | `pkg/client` (Go SDK), `proto/klebase/v1` | M4a |
 | BFF and Web IDE | `bff/` (module `klebase-bff`), `web/` | M5 |
@@ -516,7 +523,7 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
         ("outcome unknown", never ABORTED: the frame may be durable), the node stops
         accepting writes, and only a restart (recovery) decides what survived
      3. apply the whole group to the tree (copy-on-write path copying)
-     4. publish ONE immutable {root, lsn, gc_horizon} through a single atomic.Pointer; never
+     4. publish ONE immutable {root, lsn, gc_horizon, clock samples} through a single atomic.Pointer; never
         two stores (a reader could pair an old root with a new LSN). gc_horizon is the
         horizon of the last applied SetHorizon op, on every node
      5. ack each client with token = its LSN
@@ -556,11 +563,10 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    op    = [ type u8 | db_id u32 | store_id u32 | key_len u16 | key | value_len u32 | value ]
            key_len ≥ 1: the encoder rejects an empty key
            Put = 1 · Delete = 2 (no value_len, no value)
-           type 3 is reserved for SetHorizon (M3): [ type | db_id = 0 | store_id = 0 |
-           horizon u64 ] (no key), alone in its batch and taking that batch's LSN; until
-           M3 it is an unknown type (ErrCorrupt). From M3, mvcc.Apply publishes the horizon
-           and errors on one that goes backwards or exceeds its batch's LSN
-           RemoveStore = 4 (M3): [ type | db_id | store_id ] (no key), never the only op of its
+           SetHorizon = 3: [ type | db_id = 0 | store_id = 0 | horizon u64 ] (no key), the only
+           op of its group and taking one LSN. mvcc.Apply publishes the horizon and errors on
+           one that goes backwards or exceeds its batch's LSN
+           RemoveStore = 4: [ type | db_id | store_id ] (no key), never the only op of its
            batch. mvcc.Apply removes every entry of the store
            an unknown type, batch_count = 0 or op_count = 0 is corruption (ErrCorrupt)
    all integers are big-endian (WAL, keys, checkpoints); len ≤ max_frame_bytes = 8 MiB, a
@@ -651,8 +657,8 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
      the sequencer and the replica's apply loop all call (one caller per node at a time);
      it adds visibility at X, the GC rule, index maintenance and the checkpoint walk on top
      of the raw iterator. mvcc.Snapshot = Get(ctx, key, X) ·
-     Scan(ctx, range, X) · LSN() · GCHorizon() · Release(), published as one
-     {engine snapshot, lsn, gc_horizon}
+     Scan(ctx, range, X) · LSN() · GCHorizon() · Samples() · LSNAt(second) · Release(),
+     published as one {engine snapshot, lsn, gc_horizon, clock samples}
    • reads, IndexScan, checkpoints and re-seeding use an mvcc.Snapshot, never a root; another
      engine (Stage 2 pages, an LSM) supplies only ordered bytes and snapshots, so oracle
      check 3 and GC are written and tested once
@@ -693,7 +699,9 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
    a tombstone there means "not found"; end_lsn is never stored (it is the next newer entry)
 
   GC (runs as a maintenance task)
-   gc_horizon = lsn_at(now − retention); Stage 2: min(that, oldest registered X)
+   gc_horizon = the newest LSN that is at least 10 minutes old, measured with the monotonic
+   clock since the start of the process (specs/gc.md, GC4, GC5), never with commit_unix_ms;
+   Stage 2: min(that, oldest registered X)
    the primary logs each advance as a SetHorizon op; a replica never computes a horizon of its
    own: it publishes gc_horizon only from applied SetHorizon ops and runs local GC up to it
    invariant: Apply() is the only change driven by the log. GC and backfill are
@@ -704,13 +712,16 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
      for each dropped version v: delete (i, attr_i(v), K, v.begin_lsn) from every index
 
   Checkpoints
-   file = [ header {fmt, checkpoint_lsn, entry_count} | sorted entries… | crc32c footer ]
+   file = [ header {magic, fmt, gc_horizon, sample count} | clock samples… | sorted entries… |
+            end mark | crc32c ]; the LSN is in the name, <lsn>.ckpt (specs/checkpoint.md)
+   written every 5 minutes, or when the log has 16 segments (1 GiB), if there are new commits
    written from a frozen Snapshot (in Stage 1, a root): temp file → fsync → rename → fsync dir
    the frozen root is immutable and kept alive by Go's GC, so the writer needs no lease and
    no coordination with GC steps
    keep the 2 newest; WAL retained from the OLDER one's checkpoint_lsn
    startup: load the newest checkpoint whose CRC verifies (else the previous one),
-            then replay the WAL from checkpoint_lsn + 1
+            then replay the WAL from checkpoint_lsn + 1. Before anything else, lock the
+            directory with flock: a second node gets an error (specs/node.md, N12)
 
   Stage 2 (future work): 4 KB slotted pages, copy-on-write, two alternating
   meta pages {root, lsn, freelist, crc}; page cache = one preallocated pointer-free slab +
@@ -741,10 +752,11 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
        the WAL stays a file
 ====================================================================================================
 [ TIER 5: BELOW ALL LAYERS: DETERMINISTIC SIMULATION (internal/sim) & OBSERVABILITY ]
-  sim.Runtime interface: FS · Clock · Rand · Net (the replica link); real and simulated
-  implementations; a single scheduler, so every run replays exactly by seed.
+  Built: FS and Rand, each real and simulated. Time: Go's testing/synctest gives tests a fake
+  clock, so there is no Clock interface. Later: Net, the replica link (M5+). Every simulated
+  run replays by seed.
 
-  Faults: crash at any write · process restart (unsynced bytes stay readable) · torn frame ·
+  Faults (the link, the replica and the hanging client come with their parts): crash at any write · process restart (unsynced bytes stay readable) · torn frame ·
           unsynced pages persisted out of order ·
           fsync error (log poisoned; the unsaved pages look clean) · bit flip
           in WAL, segment header or checkpoint ·
@@ -788,6 +800,9 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 ```
 
 ## Build order
+
+Weeks are the original plan; the parts of weeks 1 to 3 are built. The state of each milestone is
+in [MILESTONES.md](MILESTONES.md).
 
 | Week | Deliverable | Done when |
 |---|---|---|
@@ -835,18 +850,19 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 
 | Package | Holds | May import |
 |---|---|---|
-| `internal/sim` | FS, Clock, Net, real and simulated; re-exports `pkg/simrand`'s Rand | `pkg/simrand` |
+| `internal/sim` | FS, real and simulated, with the directory lock (Net in M5+); re-exports `pkg/simrand`'s Rand | `pkg/simrand` |
 | `pkg/simrand` | Rand: the OS source and a seeded one (public, so the BFF can use it) | standard library only |
 | `internal/record` | Group, Batch and Op types and their encoding | standard library only |
 | `internal/wal` | Segments, frames, recovery | `record`, `internal/sim` |
 | `internal/keys` | `enc()`, prefixes, space tag | standard library only |
 | `internal/engine` | `engine.Snapshot` interface: ordered bytes, pure Apply | standard library only |
 | `internal/btree` | Copy-on-write B+tree over raw ordered bytes; no LSNs | `engine` |
-| `internal/mvcc` | Published snapshot, Apply(group), visibility, GC rule, index maintenance, checkpoint walk | `record`, `keys`, `engine` |
+| `internal/mvcc` | Published snapshot, Apply(group), visibility, GC rule, clock samples, checkpoint walk; index maintenance after M5 | `record`, `keys`, `engine` |
 | `internal/checkpoint` | Checkpoint files | `engine`, `mvcc`, `internal/sim` |
 | `internal/catalog` | Stores and index definitions (db 0) | `record`, `mvcc` |
-| `internal/auth` | Users, password hashes, grants, session tokens (db 0) | `keys`, `mvcc`, `internal/sim` (clock for expiry, randomness for salts) |
+| `internal/auth` | Users, password hashes, grants, session tokens (db 0) | `keys`, `mvcc`, `internal/sim` (randomness for salts) |
 | `internal/sequencer` | Groups, validation, maintenance tasks | `record`, `wal`, `mvcc`, `catalog`, `internal/sim` |
+| `internal/node` | One open data directory: lock, recovery, checkpoint timer, retention, CreateStore and DropStore | `record`, `wal`, `engine`, `mvcc`, `checkpoint`, `catalog`, `sequencer`, `internal/sim` |
 | `internal/replica` | Apply loop over a `FrameSource` interface, re-seeding (the Connect adapter lives in `server`; tests use `sim.Net`) | `record`, `wal`, `mvcc`, `checkpoint`, `internal/sim` |
 | `internal/server` | Connect handlers, interceptors (session and replica token), metrics | everything above, Connect-RPC, `prometheus/client_golang` |
 | `gen/klebase/v1` | Go code generated from `proto/klebase/v1` (public) | protobuf, Connect-RPC |
@@ -855,11 +871,13 @@ DELIBERATELY NOT BUILT (reasons below the blueprint)
 
 Rules: only `cmd/klebase` imports `server`; `wal` and `btree` never import `catalog` or `mvcc`;
 `catalog` sits below the sequencer, which checks store liveness at commit; `catalog` and
-`auth` never call the sequencer: the server submits their writes as Batches. `pkg/client`
+`auth` never call the sequencer: `node` submits the Batches of `catalog`, and the server those
+of `auth`. `pkg/client`
 never imports `internal/`. External dependencies (Connect-RPC, protobuf,
 `prometheus/client_golang`) live only in `internal/server`, `gen/` and `pkg/client`; the
 storage engine uses the standard library only. The table
-lists direct imports (checked by `depguard` in `.golangci.yml`). Deployment files
+lists direct imports (checked by `depguard` in `.golangci.yml` for the packages that are
+built; a new package adds its rule). Deployment files
 (Dockerfile, compose, Kubernetes manifests) live in `deploy/`, outside the Go packages; see
 [DEPLOYMENT.md](DEPLOYMENT.md).
 
@@ -901,6 +919,27 @@ at the root skips nested modules. The web app (`web/`) is generated from `bff.v1
 | Renaming stores | Adds a time-travel naming rule and an oracle check, and teaches nothing about storage |
 | In-process (embedded) client | `pkg/client` is a network client only; an in-process API would bypass authentication and the single writer's ordering |
 | Shared BFF sessions | One BFF keeps sessions in memory; several BFF instances would need sticky sessions or a shared session store |
+
+## Limits of the current version
+
+What a user of the finished M3 must know: one process, no network. The details and reasons are
+in the linked spec; "accepted" means that no change is planned.
+
+| Limit | Solution | When | Details |
+|---|---|---|---|
+| A changed bit in the last log frame looks like a torn write, so that group is lost | A second copy: replica or archive | M5+, M9 | [wal](specs/wal.md), R10 |
+| With every kept checkpoint damaged and old segments deleted, it does not start | A second copy: replica or archive | M5+, M9 | [retention](specs/retention.md), T7 |
+| After a failed write, a failed Sync or a full disk, writes need a restart | The process exits, so that a supervisor restarts it (issue 37) | M4a | [node](specs/node.md), N9, N10 |
+| A disk that hangs holds every write | A deadline, then "outcome unknown" | M4a | [sequencer](specs/sequencer.md), limits |
+| The log has no hard maximum; 1 GiB only starts a checkpoint | Watch the free space | accepted | [retention](specs/retention.md), limits |
+| All data must fit in memory | Pages on disk | M6 | [node](specs/node.md), limits |
+| A long read keeps old versions in memory | 30 s deadline, paged scans | M4a | [gc](specs/gc.md), limits |
+| A process that never runs for 10 minutes never removes old versions | Fix the cause of the restarts | accepted | [gc](specs/gc.md), limits |
+| A batch is at most 8 MiB, a key at most 65,535 bytes | Final, lower limits (issues 13 and 38) | M4a | [record](specs/record.md) |
+| Each checkpoint writes the whole database | Pages on disk | M6 | [checkpoint](specs/checkpoint.md), limits |
+| Many clients can get about half the possible commits (issue 60) | Measure, then maybe a short wait | M5 | [sequencer](specs/sequencer.md), S3 |
+| Write skew and phantoms, if a batch has no condition | Conditions in the client or SDK, guard keys | accepted | [conditions](specs/conditions.md), limits |
+| Reading by time can be wrong after the clock jumped | Read by LSN | accepted | [clock](specs/clock.md), limits |
 
 ## Known design issues
 

@@ -16,7 +16,7 @@ design and [docs/MILESTONES.md](docs/MILESTONES.md) for what is being built now.
 
 ## Setup
 
-Requires Go 1.26 or newer.
+Requires Go 1.26 or newer, on Linux or macOS (the directory lock uses `flock`).
 
 ```bash
 git config commit.template .gitmessage   # once per clone
@@ -39,6 +39,8 @@ make all                                 # fmt, vet, test
 | `make vet` | `go vet ./...` | yes |
 | `make test` | `go test ./...` | — |
 | `make race` | tests with the race detector | yes |
+| `KLEBASE_SEEDS=10000 go test -count=1 ./internal/...` | crash loops and model tests with 10,000 seeds (200 without the variable) | yes |
+| `go test -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime 20s ./internal/wal` | one of the three decoder fuzz tests | yes |
 | `make cover` | coverage summary | no |
 | `make lint` | `golangci-lint` on the root module (`make deps` installs it; CI also lints `bff/`) | yes |
 
@@ -50,9 +52,11 @@ CI must be green before a pull request is merged.
 - Every exported identifier has a doc comment that starts with its name.
 - Handle every error explicitly. Never discard one with `_`, including errors
   from `Close()` and `Sync()`.
-- Engine packages (everything below `internal/server`) never call `os`,
-  `time.Now`, `math/rand`, `crypto/rand` or `net` directly; only `internal/sim`'s
-  and `pkg/simrand`'s real implementations do. Go through `sim.Runtime` so simulation tests stay deterministic.
+- Engine packages (everything below `internal/server`) never use `os`, `math/rand`,
+  `crypto/rand` or `net` directly; only `internal/sim` and `pkg/simrand` do. Take a
+  `sim.FS` and a `sim.Rand`, so simulation tests stay deterministic.
+- `internal/sequencer` and `internal/node` use `time` directly: tests control it with
+  `testing/synctest`.
 - A change to durability or concurrency needs a simulation test that injects
   the relevant faults (crash, torn write, failed fsync, bit flip, link faults)
   and checks the result against the oracle.
@@ -68,7 +72,7 @@ type(scope): short summary
 
 - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`
 - Scopes: `record`, `wal`, `sim`, `keys`, `engine`, `btree`, `mvcc`, `catalog`,
-  `checkpoint`, `sequencer`, `gc`, `repl`, `auth`, `api`, `client`, `bff`, `web`, `oracle`,
+  `checkpoint`, `sequencer`, `node`, `gc`, `repl`, `auth`, `api`, `client`, `bff`, `web`, `oracle`,
   `specs`, `docs`, `build`, `ci`
 - Subject: lowercase, imperative mood, under 72 characters, no period
 - Body: optional; a short bullet list explaining *why*, only when it matters

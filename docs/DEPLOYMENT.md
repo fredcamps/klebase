@@ -4,7 +4,8 @@ How to run Klebase on your machine, in containers, and (as a plan for after
 M5) on Kubernetes. Terms are explained in the [glossary](GLOSSARY.md); the
 exact behaviour is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-> **Status:** nothing here is built yet. Running locally and with Docker is an
+> **Status:** the storage part is built (M3): a data directory with its lock, log and
+> checkpoints. The server is not, so nothing here can be run yet. Running locally and with Docker is an
 > M5 deliverable, with one node; the replica and everything with two nodes come in
 > M5+. Kubernetes is a stretch goal after that. Config key and flag
 > names below are indicative and get fixed in M4a.
@@ -54,7 +55,9 @@ reconnect, so a primary that comes back with a new IP is still found.
   TLS-terminating proxy in front for anything beyond your laptop.
 - **Memory:** set `GOMEMLIMIT` a little below the container's memory limit
   (e.g. 900MiB for a 1 GiB limit). Go reads the CPU limit by itself, but not
-  the memory limit, and the Stage 1 tree lives in memory.
+  the memory limit, and the Stage 1 tree lives in memory. All data must fit: 111 MiB of
+  small records used 210 MiB, and up to 370 MiB while loading. `GOGC=25` lowered that peak
+  to about 240 MiB (Apple M5, 1 million keys).
 
 ### Docker Compose
 
@@ -295,7 +298,8 @@ real consensus (Raft) is M7.
       log. If it is full, add space and restart. Never delete a `.wal` or `.ckpt` file by
       hand: it can hold the only copy of saved data.
 - [ ] Each node has its **own** volume (`ReadWriteOnce`). Two nodes must never
-      share one data directory.
+      share one data directory. On one machine, the second node gets an error, because
+      Klebase locks the directory; on a network file system the lock may not work.
 - [ ] Secret files (admin password, HMAC key, replica token) are mode `0400` or `0600`.
 - [ ] The BFF is served over HTTPS (its session cookie is `Secure`).
 - [ ] `GOMEMLIMIT` is set below the container's memory limit.

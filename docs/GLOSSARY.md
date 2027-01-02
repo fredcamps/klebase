@@ -189,6 +189,12 @@ which index, which join order. Klebase has none, because every request is
 already a plan (a point or a range on one store).
 *Example:* `RangeScan("users", "a", "m")` has exactly one way to run.
 
+**Directory lock (`flock`).** Klebase locks its data directory when it opens it,
+so a second process gets an error and touches nothing. The system releases the
+lock when the process ends, also after `kill -9`.
+*Example:* without it, two processes gave LSN 1002 to two different writes, and
+the log was corrupt at the next start.
+
 ---
 
 ## Log and recovery
@@ -296,8 +302,8 @@ promoted. It keeps two histories from being mixed up after a failover.
 timeline-1 frames after the split are recognised as a different history.
 
 **Time index / `commit_unix_ms`.** Every frame stores the wall-clock time of
-its commit. Replaying them gives a list of (LSN, time) pairs that turns
-"10 minutes ago" into an LSN.
+its commit. Klebase keeps one (LSN, time) pair for each second with a commit, in
+memory and in the checkpoint. The list turns "10 minutes ago" into an LSN.
 *Example:* the slider asks for "3 minutes ago"; the time index answers
 "LSN 950".
 
@@ -394,7 +400,7 @@ becomes empty.
 version and old versions stay usable. Klebase's copy-on-write tree is one.
 
 **Publishing with `atomic.Pointer`.** Making a new snapshot visible to readers
-in one atomic step. Root, LSN and horizon are swapped together, so a reader
+in one atomic step. Root, LSN, horizon and clock samples are swapped together, so a reader
 can never see a new root with an old LSN.
 
 ---
@@ -446,6 +452,8 @@ that the replica and recovery use exactly the same horizon as the primary.
 
 **Checkpoint.** A file with a full copy of the tree at one LSN. Recovery loads
 it and replays only the log written after it.
+Klebase writes one every 5 minutes, or earlier when the log is large, and
+deletes old ones when it has two newer good ones.
 *Example:* with a checkpoint at LSN 900 000, startup replays a few thousand
 frames instead of 900 000.
 
@@ -477,13 +485,18 @@ change silently disappears. CAS prevents it.
 **Write skew.** Two transactions each read the same data, then write
 *different* keys, together breaking a rule neither broke alone.
 *Example:* two doctors each check "someone else is on call" and both go off
-call. Klebase prevents this only for keys the transaction read with Get.
+call. Klebase prevents this only for keys that carry a condition. The SDK (M4a)
+adds one for every key read with Get.
 
 **Phantom.** A row that appears in a range after you read the range.
 Klebase does not re-check ranges at commit.
 *Example:* you count the orders between A and C, someone inserts "B2", and
-your count is now stale without any conflict being reported.
+your count is now stale without any conflict being reported. See *Guard key*.
 
+**Guard key.** One extra key that stands for a whole range. Every writer of the
+range also writes it, with a condition on it, so two writers conflict.
+*Example:* every booking of room 7 also writes `room:7`; of two bookings made at
+the same time, one gets `ABORTED`.
 
 **ACID.** Four promises of a transaction: **A**tomic (all or nothing),
 **C**onsistent (rules hold), **I**solated (no interference), **D**urable
@@ -531,8 +544,14 @@ Klebase SDK. The caller decides whether to retry after `ABORTED`.
 ## Background work and indexes
 
 **Maintenance task.** Background work done by the sequencer in small steps
-(at most N keys or about 200 µs each), so client writes never wait long.
+between groups, so client writes never wait long.
 GC and index backfill (after M5) are maintenance tasks.
+
+**GC pass / GC step.** A pass walks once over the whole tree and removes old
+versions. It is cut into steps: 64 entries, or 4 for each write of the last
+group if that is more. So a group waits for one step at most, and GC keeps up
+with many writes.
+*Example:* after a group with 1,000 writes, the next step looks at 4,000 entries.
 
 **`RemoveStore`.** The log op that removes all data of a dropped store. It is in
 the same batch as the catalog change, and the tree cuts out the whole key range
@@ -777,9 +796,8 @@ keys or store names.
 **p50 / p99 (percentiles).** Sort all latencies from fast to slow. p50 is the
 one in the middle: a typical request. p99 is the one that 99% of requests
 beat: it shows the slow ones, which an average hides. It needs many samples.
-*Example:* commit p50 = 3.98 ms and p99 = 5.10 ms with one client while GC
-runs (Apple M5, step of 256 entries): 1 commit in 100 takes longer
-than 5.10 ms.
+*Example:* commit p50 = 3.99 ms and p99 = 4.19 ms with one client while GC
+runs (Apple M5): 1 commit in 100 takes longer than 4.19 ms.
 
 **Reverse proxy.** A server that receives requests and forwards them to
 another server.
@@ -869,6 +887,13 @@ packages whose path starts with `x/`.
 **Container.** A process packaged with its files and run isolated from the
 rest of the machine (Docker, Kubernetes).
 *Example:* the Klebase image holds just the static binary.
+
+**`GOGC` / `GOMEMLIMIT`.** Two settings of Go's own garbage collector, which
+frees memory the program no longer uses (not old versions: that is Klebase's
+GC). `GOGC` says how much garbage may collect before it runs; `GOMEMLIMIT` is
+a memory size it tries to stay below.
+*Example:* with 1 million keys, `GOGC=25` lowered the highest heap from about
+350 to 240 MiB.
 
 **Volume / PVC.** Storage that lives outside the container, so it survives
 the container being deleted. In Kubernetes, a PersistentVolumeClaim asks for

@@ -62,5 +62,8 @@ func (s *Sequencer) Close() error
 
 ## Limits
 
-- Conditions are in conditions.md. No stores, GC or checkpoints yet (M3 parts 3 and 4).
-- A disk that hangs also holds every accepted Submit.
+- Conditions are in conditions.md, stores in catalog.md, GC in gc.md, checkpoints in node.md.
+- A disk that hangs also holds every accepted Submit, and Close. A Submit that is not
+  accepted yet can still be cancelled (S7), and reads continue. The sequencer cannot stop a
+  hanging Sync, and it must not say that the write failed: it may be saved later. In M4a the
+  server stops waiting after a deadline and answers "outcome unknown".

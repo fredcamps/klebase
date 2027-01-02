@@ -671,8 +671,10 @@ server keeps no transaction state.
 
 Two transactions read overlapping data, write different keys, and together
 break a rule neither broke alone (two doctors both going off call). Plain
-snapshot isolation allows it. Klebase prevents it for keys read with `Get`,
-because those keys are checked at commit; it does not for ranges (phantoms).
+snapshot isolation allows it. Klebase prevents it for every key that carries a
+condition; the SDK (M4a) adds one for each key read with `Get`. Ranges are not
+checked (phantoms): there, every writer must also write one guard key with a
+condition on it (specs/conditions.md, limits).
 </details>
 
 ### 60. How does `Insert` give key uniqueness? (M4a)
@@ -1092,4 +1094,91 @@ succeeds without saving them. When the simulated disk learned this, the crash
 loop failed: after a restart and a power loss, the log had a hole before
 acknowledged groups. Recovery now rewrites the last log file and syncs it
 before new writes.
+</details>
+
+### 103. How does Klebase start after a crash when it has checkpoints? (M3, specs/node.md › N1-N4)
+<details><summary>Answer</summary>
+
+It loads the newest good checkpoint and applies only the log after it. If that
+checkpoint is damaged, it uses the older one. It still reads and checks every log
+file that is left, and it refuses to start if the log ends before a checkpoint,
+because then saved data is missing.
+</details>
+
+### 104. How is a checkpoint written so that a crash never leaves a bad one? (M3, specs/checkpoint.md › K1)
+<details><summary>Answer</summary>
+
+Write a temporary file, Sync it, rename it to its final name, then Sync the
+directory. So the final name never points to a file that is not saved. The data
+comes from a frozen snapshot, so commits continue meanwhile.
+</details>
+
+### 105. When may an old log file be deleted? (M3, specs/retention.md › T1, T3)
+<details><summary>Answer</summary>
+
+When two newer checkpoints are good and the older of the two already has
+everything in that file. Two, because the newest one can be damaged later. The
+last log file always stays.
+</details>
+
+### 106. Which old versions does GC remove, and when? (M3, specs/gc.md)
+<details><summary>Answer</summary>
+
+For each key it keeps every version above the horizon and the newest one at or
+below it; if that one is a delete, it goes too. The horizon is the newest LSN that
+is at least 10 minutes old. It is saved in the log before anything is removed.
+</details>
+
+### 107. Why does GC measure age with a monotonic clock? (M3, specs/gc.md › GC5)
+<details><summary>Answer</summary>
+
+The clock on the wall can jump ahead, and GC would then remove history too early,
+which nobody can repair. The monotonic clock never jumps, but it starts again with
+the process, so after a restart history stays 10 more minutes. Too much history is
+the safe side.
+</details>
+
+### 108. Does GC slow down commits, and how do you know? (M3, specs/gc.md › GC9, GC-D4)
+<details><summary>Answer</summary>
+
+I measured it with a real fsync and one client: p99 was 4.19 ms with GC and 4.16 ms
+without (Apple M5). GC works in small steps between groups. A fixed small step fell
+behind when groups were large, so the step follows the writes: 64 entries, or 4 for
+each write of the last group if that is more.
+</details>
+
+### 109. How can a store with a million keys be dropped in one step? (M3, specs/catalog.md › CT-D2)
+<details><summary>Answer</summary>
+
+All keys of a store are one range of the tree. With copy-on-write, cutting out a
+range copies only the nodes at its two edges, and Go frees the rest. In a prototype
+it took 0.003 ms, and small steps took 434 ms. The price: the data of a dropped
+store cannot be read in the past.
+</details>
+
+### 110. What stops two processes from using the same data directory? (M3, specs/node.md › N12)
+<details><summary>Answer</summary>
+
+A lock on the directory (`flock`), taken before anything is read. Without it, two
+processes gave the same LSN to two writes, and the log was corrupt at the next
+start. I prefer it to a file with the process id, because the system releases the
+lock even after `kill -9`.
+</details>
+
+### 111. What happens when the disk is full? (M3, specs/node.md › N10, N11)
+<details><summary>Answer</summary>
+
+The write that does not fit gets "outcome unknown" and writes stop; reads continue,
+and no acknowledged write is lost. Somebody must add space and restart. A checkpoint
+that does not fit is removed, so the log can use its space. Klebase never deletes
+more files to make space.
+</details>
+
+### 112. Why not use mmap to keep the data outside Go's heap? (ARCHITECTURE.md › Not built)
+<details><summary>Answer</summary>
+
+It moves the memory but does not make it smaller, and I would have to free it by
+hand while an old snapshot may still read it. Go's GC does that safely today. A
+setting, `GOGC=25`, lowered the highest heap by about 30% in my test. Data larger
+than memory needs pages on disk (M6).
 </details>

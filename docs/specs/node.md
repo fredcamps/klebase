@@ -29,6 +29,8 @@ func Open(fs sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*No
 func (n *Node) Submit(ctx context.Context, b record.Batch, conds ...sequencer.Condition) (uint64, error)
 func (n *Node) Snapshot() *mvcc.Snapshot
 func (n *Node) Close() error
+
+// CreateStore and DropStore: see catalog.md.
 ```
 
 ## Rules
@@ -148,5 +150,10 @@ Verification (broken versions, run by hand, not committed)
   for it, and then Open fails until there is some. Not tested on a real disk.
 - Opening the log may cut a damaged last frame before N4 refuses to start. The checkpoint
   still has that data, but repair is manual.
+- All data, with its old versions, must fit in memory. 1 million keys of 16 bytes with values
+  of 100 bytes (111 MiB) used 210 MiB, and up to 370 MiB while loading with Go's default
+  `GOGC` (Apple M5). If the system kills the process for its memory, no answered write is
+  lost, but the next Open loads the same data again. A lower `GOGC` reduces the peak, not the
+  data. After that only more memory helps, until the pages are on disk (M6).
 - On some network file systems the lock may not stop a node on another machine
   (docs/DEPLOYMENT.md asks for one volume per node).

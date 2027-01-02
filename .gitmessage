@@ -6,7 +6,8 @@
 #
 # Types:  feat | fix | refactor | docs | test | chore
 # Scopes: record | wal | sim | keys | engine | btree | mvcc | catalog | checkpoint
-#         seq | gc | repl | auth | api | client | bff | web | oracle | docs | build | ci
+#         sequencer | node | gc | repl | auth | api | client | bff | web | oracle
+#         specs | docs | build | ci
 #
 # Body (optional, skip for simple changes). Blank line after the subject,
 # then a short bullet list explaining WHY, not what:

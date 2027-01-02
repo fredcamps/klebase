@@ -8,8 +8,9 @@ asynchronous read replica, all tested by deterministic crash simulation.
 > **Status:** work in progress. Built and tested: the log with crash recovery,
 > the tree with old versions, the sequencer with group commit and conditions,
 > checkpoints, with old log files deleted, and garbage collection of old
-> versions. Not built yet: the server, users, the replica and the web UI. See
-> [milestones](docs/MILESTONES.md).
+> versions, and stores that can be created and dropped. Not built yet: the server
+> (the `klebase` binary only prints a message), users, the SDK, the replica and the
+> web UI. See [milestones](docs/MILESTONES.md).
 
 ## Why this exists
 
@@ -64,9 +65,10 @@ are left out on purpose.
 | Write-ahead log | Checksummed frames; one fsync per group of commits |
 | Copy-on-write B+tree | Readers walk an immutable snapshot with no locks |
 | MVCC | Old versions are kept for a retention window; time-travel reads |
-| Sequencer | One writer: group commit, compare-and-set batches, GC, checkpoints |
+| Sequencer | One writer: group commit, compare-and-set batches, GC in small steps |
+| Checkpoints | A full copy every 5 minutes, so a restart applies only the newer log |
 | Replica (M5+) | Streams the WAL and serves reads; manual promotion |
-| `internal/sim` | Seeded simulation of crashes, torn writes, failed fsyncs, slow links |
+| `internal/sim` | Seeded simulation of crashes, torn writes, failed fsyncs and full disks (the network comes with the replica) |
 
 Full design and the reasoning behind each choice:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -99,7 +101,8 @@ transaction, covers one store.
   after M5. There is no schema and there are no foreign keys.
 - **Isolation:** every read sees one snapshot. A transaction commits only if
   no key it read or wrote changed since its snapshot, so lost updates and
-  write skew are prevented for keys read with `Get`. Ranges read with `Scan`
+  write skew are prevented for keys read with `Get` (by the SDK, M4a; without it,
+  the client adds the conditions). Ranges read with `Scan`
   are not re-checked, so phantoms are possible.
 - **Durability:** a write is acknowledged only after the disk confirms it
   (`fsync`; `F_FULLFSYNC` on macOS). This holds per node: replication is
@@ -113,35 +116,38 @@ using the SDK) re-reads and retries.
 
 ## Known limitations (on purpose)
 
-One node until the replica is built (M5+). No automatic failover (manual
+One node until the replica is built (M5+), and only one process on a data
+directory. All data must fit in memory until M6. Linux and macOS only. No automatic failover (manual
 promote only; Raft is a stretch goal), no sharding, no locking transactions (interactive transactions are optimistic,
 in the Go SDK), no protection against phantom reads, no foreign keys, a single
 database (stores are the namespace, and cannot be renamed), no
 secondary indexes yet (planned after M5), no built-in TLS (run it behind a
 TLS-terminating proxy), one BFF instance (sessions in memory), no
 point-in-time recovery (planned as a stretch, M9).
-See "Deliberately not built" in the architecture document for the reasons.
+See "Deliberately not built" and "Limits of the current version" in the
+[architecture document](docs/ARCHITECTURE.md) for the reasons and the full list.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `cmd/klebase` | The server binary |
+| `cmd/klebase` | The server binary (M4a) |
 | `internal/wal` | Write-ahead log |
 | `internal/record` | Group, Batch and Op types shared by the log, mvcc and the sequencer |
 | `internal/engine` | Engine interface: ordered bytes and snapshots |
 | `internal/keys` | Order-preserving key encoding |
 | `internal/btree` | Copy-on-write B+tree over raw ordered bytes |
-| `internal/mvcc` | Visibility, GC rule and index maintenance on top of the tree |
+| `internal/mvcc` | Versions on top of the tree: visibility, GC rule, clock index (secondary indexes after M5) |
 | `internal/checkpoint` | Checkpoint files |
 | `internal/catalog` | Stores (in the system database) |
-| `internal/auth` | Users, grants and session tokens (in the system database) |
-| `internal/sequencer` | Single writer: group commit, validation, GC, checkpoints |
+| `internal/sequencer` | Single writer: group commit, validation, GC |
+| `internal/node` | Opens a data directory: lock, recovery, checkpoint timer, deleting old files, stores |
+| `internal/auth` | Users, grants and session tokens (in the system database) (M4b) |
 | `internal/replica` | Replica apply loop and re-seeding (M5+) |
-| `internal/server` | Connect-RPC API |
-| `internal/sim` | Simulation runtime and fault injection |
+| `internal/server` | Connect-RPC API (M4a) |
+| `internal/sim` | File system, real and simulated, with crashes and fault injection |
 | `pkg/simrand` | Randomness: the OS source and a seeded one (public, for the BFF) |
-| `pkg/client` | Go SDK: login, data, optimistic transactions; the only way in |
+| `pkg/client` | Go SDK: login, data, optimistic transactions; the only way in (M4a) |
 | `proto/`, `gen/` | API definitions and generated code (M4a) |
 | `bff/` | Backend for the web UI, a separate Go module `klebase-bff` (M5) |
 | `bff/cmd/klebase-bff` | The BFF binary; embeds the web build from its `dist/` folder |
@@ -151,6 +157,9 @@ See "Deliberately not built" in the architecture document for the reasons.
 | `go.work` | Joins the database and BFF modules for local development (M5) |
 | `deploy/` | Dockerfile, compose and Kubernetes manifests (M5) |
 | `docs` | Architecture, milestones, deployment, glossary and common Q&A (`Q_and_A.md`) |
+| `docs/specs` | One spec for each built part: rules, tests, decisions and limits |
+| `docs/adr` | Architecture decision records: why each main choice was made |
+| `.github` | CI workflow and pull request template |
 
 ## Running it
 
