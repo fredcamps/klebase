@@ -27,9 +27,9 @@ func TestApplyPublishesTheHorizon(t *testing.T) {
 	if _, _, err := s.Get(t.Context(), userDB, users, []byte("k"), 1); !errors.Is(err, mvcc.ErrTooOld) {
 		t.Errorf("get below the horizon = %v, want ErrTooOld", err)
 	}
-	wantGet(t, s, "k", 2, new("2"))
-	wantGet(t, s, "k", 4, new("3"))
-	wantGet(t, before, "k", 1, new("1"))
+	wantGet(t, s, "k", 2, "2", 2)
+	wantGet(t, s, "k", 4, "3", 3)
+	wantGet(t, before, "k", 1, "1", 1)
 
 	applyNext(t, d, put("k", "5")) // an ordinary group keeps the horizon
 	if got := d.Snapshot().GCHorizon(); got != 2 {

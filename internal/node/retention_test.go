@@ -131,9 +131,9 @@ func TestDamageAfterACleanUp(t *testing.T) {
 		work(t, n, 1)
 		s := n.Snapshot()
 		for lsn := uint64(2); lsn <= 15; lsn++ {
-			got, ok, err := s.Get(t.Context(), 1, 1, []byte("k"), lsn)
-			if string(got) != valueAt(lsn) || !ok || err != nil {
-				t.Errorf("wrong value at LSN %d: %v, %v", lsn, ok, err)
+			got, version, err := s.Get(t.Context(), 1, 1, []byte("k"), lsn)
+			if string(got) != valueAt(lsn) || version != lsn || err != nil {
+				t.Errorf("wrong value at LSN %d: version %d, %v", lsn, version, err)
 			}
 		}
 		s.Release()

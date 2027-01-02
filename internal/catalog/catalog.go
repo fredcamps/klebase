@@ -137,11 +137,11 @@ func appendID(dst []byte, id uint32) []byte { return binary.BigEndian.AppendUint
 
 // getID returns the id stored at key, and false if the key does not exist.
 func getID(ctx context.Context, s *mvcc.Snapshot, key []byte) (id uint32, ok bool, err error) {
-	value, ok, err := s.Get(ctx, systemDB, catalogStore, key, s.LSN())
+	value, version, err := s.Get(ctx, systemDB, catalogStore, key, s.LSN())
 	if err != nil {
 		return 0, false, fmt.Errorf("catalog: read %q: %w", key, err)
 	}
-	if !ok {
+	if version == 0 {
 		return 0, false, nil
 	}
 	id, err = parseID(key, value)

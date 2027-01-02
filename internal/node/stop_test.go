@@ -49,8 +49,8 @@ func TestStoppedSequencerIsReported(t *testing.T) {
 				if _, err := n.Submit(t.Context(), put("late")); !errors.Is(err, sequencer.ErrStopped) {
 					t.Errorf("submit after the failure = %v, want ErrStopped", err)
 				}
-				if _, ok, err := n.Snapshot().Get(t.Context(), 1, 1, []byte("k"), 2); !ok || err != nil {
-					t.Errorf("read after the failure = %v, %v; want the value", ok, err)
+				if _, version, err := n.Snapshot().Get(t.Context(), 1, 1, []byte("k"), 2); version != 2 || err != nil {
+					t.Errorf("read after the failure = version %d, %v; want 2", version, err)
 				}
 				if err := n.Close(); name == "commit" && err != nil {
 					t.Errorf("close: %v", err)

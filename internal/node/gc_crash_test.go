@@ -261,14 +261,13 @@ func gcCrashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		}
 		if len(unknown) > 0 { // is it there?
 			s := n.Snapshot()
-			value, _, err := s.Get(t.Context(), 1, 1, []byte("count"), s.LSN())
-			lsn, _, err2 := s.Newest(t.Context(), 1, 1, []byte("count"))
+			value, version, err := s.Get(t.Context(), 1, 1, []byte("count"), s.LSN())
 			s.Release()
-			if err := errors.Join(err, err2); err != nil {
+			if err != nil {
 				t.Error(err)
 			}
 			if string(value) == fmt.Sprint(count) {
-				model.add(unknown[0], lsn)
+				model.add(unknown[0], version)
 				stats["unknown kept"]++
 			} else {
 				stats["unknown lost"]++

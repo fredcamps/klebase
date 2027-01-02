@@ -16,7 +16,7 @@ func (d *DB) Apply(g record.Group) error     // one caller at a time
 func (d *DB) Snapshot() *Snapshot            // the newest published state
 
 func (s *Snapshot) Get(ctx context.Context, db, store uint32, userKey []byte, x uint64) (
-	value []byte, ok bool, err error)
+	value []byte, version uint64, err error) // the version since M4a
 func (s *Snapshot) Scan(ctx context.Context, db, store uint32, from, to []byte, x uint64) (
 	*Iterator, error)
 func (s *Snapshot) Newest(ctx context.Context, db, store uint32, userKey []byte) (
@@ -33,7 +33,9 @@ func (s *Snapshot) Release()
 - V2. Apply accepts only the group that starts at LSN() + 1; otherwise ErrBadLSN.
 - V3. Apply publishes the tree, LSN and horizon together, in one atomic step, after the
   whole group. On any error it publishes nothing.
-- V4. Get at x returns the newest version with LSN <= x; a tombstone means not found.
+- V4. Get at x returns the newest version with LSN <= x, and that LSN. If there is none, or it
+  is a tombstone, the key is not found and the version is 0: GC can remove a tombstone, so its
+  LSN would not always be there.
 - V5. Scan returns the same answers as Get for every key in [from, to), in key order.
 - V6. x > LSN() is ErrNotYet; x < GCHorizon() is ErrTooOld.
 - V7. Reads take no locks, and callers never change the bytes they get.
@@ -44,7 +46,8 @@ func (s *Snapshot) Release()
 1. The milestone demo: "Anna" at 900, "Ana" at 1001, read at 899, 950 and 1001.
 2. Put with an empty value is found; Delete is not found, and older reads still see the
    old value.
-3. Random groups: Get and Scan at every kind of x match a reference model of versions.
+3. Random groups: Get (the value and its version) and Scan at every kind of x match a reference
+   model of versions.
 4. Keys of one store are never seen in another.
 5. A gap, a repeated group and an empty group are rejected, and nothing changes.
 6. ErrNotYet above LSN(), and ErrCorrupt for an unknown tag or a damaged tree key.

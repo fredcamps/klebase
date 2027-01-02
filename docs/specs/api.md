@@ -117,10 +117,11 @@ Transactions (part 4)
 
 ## Changes in the engine
 
-- `internal/sequencer`: the check `MustExist` (A4); Submit returns `ErrUnknown` when ctx ends after
-  the batch was accepted (W2). Today it waits for the real answer (sequencer.md, S7), and the
-  caller may reuse its bytes (S9): after `ErrUnknown`, it may not.
-- `internal/mvcc`: Get also returns the version (A5).
+- `internal/sequencer`: the check `MustExist` (A4). Done: conditions.md, C-D5.
+- `internal/sequencer`: Submit returns `ErrUnknown` when ctx ends after the batch was accepted
+  (W2). Today it waits for the real answer (sequencer.md, S7), and the caller may reuse its
+  bytes (S9): after `ErrUnknown`, it may not.
+- `internal/mvcc`: Get also returns the version (A5). Done: mvcc.md, V4.
 - `internal/node`: `Wait`, which returns the failure that stopped the sequencer (P2).
 
 Each change goes into its own spec, together with its code.

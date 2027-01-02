@@ -2,7 +2,6 @@ package mvcc_test
 
 import (
 	"errors"
-	"strconv"
 	"testing"
 
 	"github.com/fredcamps/klebase/internal/btree"
@@ -34,16 +33,13 @@ func applyNext(t *testing.T, d *mvcc.DB, ops ...record.Op) {
 	}
 }
 
-// wantGet checks a read of key at LSN x; want is nil if it must not be found.
-func wantGet(t *testing.T, s *mvcc.Snapshot, key string, x uint64, want *string) {
+// wantGet checks a read of key at LSN x: its value and its version, which is 0 if the key must
+// not be found.
+func wantGet(t *testing.T, s *mvcc.Snapshot, key string, x uint64, want string, version uint64) {
 	t.Helper()
-	got, ok, err := s.Get(t.Context(), userDB, users, []byte(key), x)
-	if err != nil || ok != (want != nil) || ok && string(got) != *want {
-		wanted := "not found"
-		if want != nil {
-			wanted = strconv.Quote(*want)
-		}
-		t.Errorf("Get(%q) at %d = %q, %v, %v; want %s", key, x, got, ok, err, wanted)
+	got, gotVersion, err := s.Get(t.Context(), userDB, users, []byte(key), x)
+	if err != nil || string(got) != want || gotVersion != version {
+		t.Errorf("Get(%q) at %d = %q, version %d, %v; want %q, version %d", key, x, got, gotVersion, err, want, version)
 	}
 }
 
@@ -61,9 +57,9 @@ func TestDemo(t *testing.T) {
 
 	s := d.Snapshot()
 	defer s.Release()
-	wantGet(t, s, "user:42", 899, nil)
-	wantGet(t, s, "user:42", 950, new("Anna"))
-	wantGet(t, s, "user:42", 1001, new("Ana"))
+	wantGet(t, s, "user:42", 899, "", 0)
+	wantGet(t, s, "user:42", 950, "Anna", 900)
+	wantGet(t, s, "user:42", 1001, "Ana", 1001)
 }
 
 // TestDeleteAndEmptyValue checks criterion 2: an empty value is not a delete, and
@@ -73,11 +69,11 @@ func TestDeleteAndEmptyValue(t *testing.T) {
 	applyNext(t, d, put("k", "v"), put("k", ""), del("k"), put("k", "again")) // LSNs 1 to 4
 
 	s := d.Snapshot()
-	wantGet(t, s, "k", 0, nil)
-	wantGet(t, s, "k", 1, new("v"))
-	wantGet(t, s, "k", 2, new(""))
-	wantGet(t, s, "k", 3, nil)
-	wantGet(t, s, "k", 4, new("again"))
+	wantGet(t, s, "k", 0, "", 0)
+	wantGet(t, s, "k", 1, "v", 1)
+	wantGet(t, s, "k", 2, "", 2)
+	wantGet(t, s, "k", 3, "", 0)
+	wantGet(t, s, "k", 4, "again", 4)
 }
 
 // TestStoresAreSeparate checks criterion 4: the same user key in another store or
@@ -88,10 +84,10 @@ func TestStoresAreSeparate(t *testing.T) {
 	other.StoreID = users + 1
 	applyNext(t, d, other)
 
-	wantGet(t, d.Snapshot(), "k", 1, nil)
-	got, ok, err := d.Snapshot().Get(t.Context(), userDB, users+1, []byte("k"), 1)
-	if string(got) != "other store" || !ok || err != nil {
-		t.Errorf("Get in the other store = %q, %v, %v", got, ok, err)
+	wantGet(t, d.Snapshot(), "k", 1, "", 0)
+	got, version, err := d.Snapshot().Get(t.Context(), userDB, users+1, []byte("k"), 1)
+	if string(got) != "other store" || version != 1 || err != nil {
+		t.Errorf("Get in the other store = %q, version %d, %v", got, version, err)
 	}
 }
 

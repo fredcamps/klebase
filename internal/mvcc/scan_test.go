@@ -47,6 +47,7 @@ func TestReadsMatchModel(t *testing.T) {
 			d := mvcc.New(btree.Empty())
 			model := history{{}}           // LSN 0: no keys
 			written := map[string]uint64{} // the LSN of the newest write of each key
+			all := versions{}
 
 			for len(model) < 100 {
 				g := record.Group{FirstLSN: uint64(len(model))}
@@ -58,6 +59,7 @@ func TestReadsMatchModel(t *testing.T) {
 						if op.StoreID == users {
 							written[string(op.Key)] = uint64(len(model))
 						}
+						all.add(op, uint64(len(model)))
 						ops = append(ops, op)
 					}
 					g.Batches = append(g.Batches, record.Batch{Ops: ops})
@@ -88,11 +90,7 @@ func TestReadsMatchModel(t *testing.T) {
 				x := uint64(lsn)
 				for range 5 {
 					key := randomKey(r)
-					var want *string
-					if value, ok := state[key]; ok {
-						want = &value
-					}
-					wantGet(t, s, key, x, want)
+					wantGet(t, s, key, x, state[key], all.at(key, x))
 				}
 				checkScan(t, s, x, "", "", state)
 				checkScan(t, s, x, randomKey(r), randomKey(r), state)

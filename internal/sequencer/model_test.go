@@ -103,6 +103,14 @@ func conditionsSeed(t *testing.T, seed uint64, stats map[string]int) {
 		}
 		for key, v := range m {
 			wantGet(t, db, key, lsn, v.value)
+			wantVersion := v.lsn
+			if v.value == "" {
+				wantVersion = 0 // deleted
+			}
+			_, version, err := db.Snapshot().Get(t.Context(), 1, 1, []byte(key), lsn)
+			if version != wantVersion || err != nil {
+				t.Fatalf("seed %d: %s has version %d, %v; want %d", seed, key, version, err, wantVersion)
+			}
 		}
 	}
 }

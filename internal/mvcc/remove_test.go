@@ -58,7 +58,7 @@ func TestRemoveStore(t *testing.T) {
 	if got := inTree(t, before); !maps.EqualFunc(got, all, slices.Equal) {
 		t.Errorf("the older snapshot has %#v, want %#v", got, all)
 	}
-	wantGet(t, before, "a", 6, new("2"))
+	wantGet(t, before, "a", 6, "2", 6)
 }
 
 // Catalog spec test 8 (CT13): a GC pass that is anywhere when a store is removed ends with

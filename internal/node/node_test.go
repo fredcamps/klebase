@@ -117,9 +117,10 @@ func TestOpenUsesTheNewestGoodCheckpoint(t *testing.T) {
 			s := n.Snapshot()
 			defer s.Release()
 			for i, want := range append(tc.want, "new") {
-				got, ok, err := s.Get(t.Context(), 1, 1, []byte("k"), uint64(i+2))
-				if string(got) != want || !ok || err != nil {
-					t.Errorf("value at LSN %d = %q, %v, %v; want %q", i+2, got, ok, err, want)
+				lsn := uint64(i + 2)
+				got, version, err := s.Get(t.Context(), 1, 1, []byte("k"), lsn)
+				if string(got) != want || version != lsn || err != nil {
+					t.Errorf("value at LSN %d = %q, version %d, %v; want %q", lsn, got, version, err, want)
 				}
 			}
 			if strings.Count(reports, "\n") != len(tc.damaged) {

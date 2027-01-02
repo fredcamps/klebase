@@ -268,24 +268,26 @@ func TestGuardKeyStopsAPhantom(t *testing.T) {
 	}
 }
 
-// Spec test 8: clients that add 1 to a counter, and retry when aborted, lose nothing.
+// Spec test 8: clients that add 1 to a counter, and retry when aborted, lose nothing. Each one
+// saves only over the version that it read.
 func TestCounterLosesNoUpdate(t *testing.T) {
 	const clients, adds = 8, 25
 	s, db := open(t, sim.NewMemFS(1))
 	add := func() error {
 		snap := db.Snapshot()
 		defer snap.Release()
-		value, ok, err := snap.Get(t.Context(), 1, 1, []byte("n"), snap.LSN())
+		value, version, err := snap.Get(t.Context(), 1, 1, []byte("n"), snap.LSN())
 		if err != nil {
 			return err
 		}
-		n := 0
-		if ok {
+		n, cond := 0, when(sequencer.MustNotExist, "n", 0)
+		if version != 0 {
 			if n, err = strconv.Atoi(string(value)); err != nil {
 				return err
 			}
+			cond = when(sequencer.ExpectedVersion, "n", version)
 		}
-		_, err = s.Submit(t.Context(), put("n", strconv.Itoa(n+1)), when(sequencer.UnmodifiedSince, "n", snap.LSN()))
+		_, err = s.Submit(t.Context(), put("n", strconv.Itoa(n+1)), cond)
 		return err
 	}
 	var wg sync.WaitGroup

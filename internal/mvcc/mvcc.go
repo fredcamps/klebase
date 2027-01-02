@@ -119,14 +119,18 @@ func (s *Snapshot) GCHorizon() uint64 { return s.gcHorizon }
 // Release says that the caller has finished reading.
 func (s *Snapshot) Release() { s.tree.Release() }
 
-// Get returns the value that userKey had at LSN x, and false if it did not exist
-// or was deleted. The caller must not change the value.
-func (s *Snapshot) Get(ctx context.Context, db, store uint32, userKey []byte, x uint64) (value []byte, ok bool, err error) {
+// Get returns the value that userKey had at LSN x, and its version: the LSN that wrote it.
+// The version is 0 if the key did not exist or was deleted. The caller must not change the
+// value.
+func (s *Snapshot) Get(ctx context.Context, db, store uint32, userKey []byte, x uint64) (value []byte, version uint64, err error) {
 	if err := s.checkLSN(x); err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
-	_, value, ok, err = s.version(ctx, db, store, userKey, x)
-	return value, ok, err
+	version, value, live, err := s.version(ctx, db, store, userKey, x)
+	if !live {
+		version = 0 // also for a delete, because GC can remove it at any time
+	}
+	return value, version, err
 }
 
 // Newest returns the LSN of the newest version of userKey, and live = false if that

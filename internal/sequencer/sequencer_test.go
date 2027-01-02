@@ -63,9 +63,9 @@ func wantGet(t *testing.T, db *mvcc.DB, key string, lsn uint64, want string) {
 	t.Helper()
 	snap := db.Snapshot()
 	defer snap.Release()
-	got, ok, err := snap.Get(t.Context(), 1, 1, []byte(key), lsn)
-	if err != nil || ok != (want != "") || string(got) != want {
-		t.Errorf("get %s at %d = %q, %v, %v; want %q", key, lsn, got, ok, err, want)
+	got, version, err := snap.Get(t.Context(), 1, 1, []byte(key), lsn)
+	if err != nil || (version != 0) != (want != "") || string(got) != want {
+		t.Errorf("get %s at %d = %q, version %d, %v; want %q", key, lsn, got, version, err, want)
 	}
 }
 

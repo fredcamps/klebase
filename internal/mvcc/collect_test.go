@@ -30,6 +30,21 @@ func (v versions) add(op record.Op, lsn uint64) {
 	v[key][lsn] = op.Type == record.OpPut
 }
 
+// at returns the version of a key of the store users that a read at x must find, or 0.
+func (v versions) at(key string, x uint64) uint64 {
+	full := keys.AppendPrimary(nil, userDB, users, []byte(key), 0)
+	all := v[string(full[:len(full)-8])]
+	for _, lsn := range slices.Backward(slices.Sorted(maps.Keys(all))) {
+		if lsn <= x {
+			if all[lsn] {
+				return lsn
+			}
+			break
+		}
+	}
+	return 0
+}
+
 // left returns how many versions each key has after a complete pass (GC1, GC2): the ones
 // above the horizon, and the newest one at or below it if it is live.
 func (v versions) left(horizon uint64) map[string][]uint64 {
@@ -95,11 +110,7 @@ func TestCollectMatchesModel(t *testing.T) {
 				for _, x := range []uint64{s.GCHorizon(), s.LSN(), s.GCHorizon() + r.Uint64N(s.LSN()-s.GCHorizon()+1)} {
 					checkScan(t, s, x, "", "", model[x])
 					key := randomKey(r)
-					var want *string
-					if value, ok := model[x][key]; ok {
-						want = &value
-					}
-					wantGet(t, s, key, x, want)
+					wantGet(t, s, key, x, model[x][key], written.at(key, x))
 				}
 			}
 
@@ -171,7 +182,7 @@ func TestCollectRemovesTheDeleteLast(t *testing.T) {
 				t.Fatal(err)
 			}
 			for x := uint64(12); x <= 13; x++ {
-				wantGet(t, d.Snapshot(), "k", x, nil)
+				wantGet(t, d.Snapshot(), "k", x, "", 0)
 			}
 			if steps > 20 {
 				t.Fatalf("limit %d: the pass does not end", limit)

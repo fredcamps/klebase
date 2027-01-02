@@ -40,10 +40,10 @@ func TestRestore(t *testing.T) {
 	}
 	applyNext(t, d, put("k", "new")) // LSN 5
 	s := d.Snapshot()
-	wantGet(t, s, "k", 1, new("v"))
-	wantGet(t, s, "k", 2, new(""))
-	wantGet(t, s, "k", 4, nil)
-	wantGet(t, s, "k", 5, new("new"))
+	wantGet(t, s, "k", 1, "v", 1)
+	wantGet(t, s, "k", 2, "", 2)
+	wantGet(t, s, "k", 4, "", 0)
+	wantGet(t, s, "k", 5, "new", 5)
 
 	d, err = mvcc.Restore(btree.Empty(), 3, s.Samples(), s.Entries(t.Context()))
 	if err != nil {
