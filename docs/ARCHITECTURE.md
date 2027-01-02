@@ -370,8 +370,9 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
   SDK = client.Conn (one per cluster) + client.Session (one per user: its session token and
   its latest AT_LEAST token, sent by default); pkg/client is the only way programs reach the
   database (grpcurl is the operator's manual path) and never imports internal/
-  SDK Insert(k, v) = Put + must_not_exist(k): fails with ABORTED if k exists (key uniqueness);
-  Put stays an upsert. Unique field values come with unique indexes (after M5)
+  SDK Insert(k, v) = Put + must_not_exist(k): fails if k exists (key uniqueness); Update(k, v)
+  = Put + must_exist(k): fails if it does not; Put stays an upsert. Unique field
+  values come with unique indexes (after M5)
   SDK transactions: Begin → Get/Scan at one read_lsn, Put/Delete buffered → Commit = one
   Batch that checks every key read and written; ABORTED → the caller retries (see Tier 2);
   one store per transaction, because a Batch covers one store
@@ -404,15 +405,16 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
                                                ▼
 ====================================================================================================
 [ TIER 2: TRANSPORT (server), QUERY PROCESSING & TRANSACTION RULES (same binary on every node) ]
-  RPC  data   : Put · Delete · Batch(CAS) · Get · RangeScan (IndexScan after M5)
+  RPC  data   : Batch (the only write; Put, Insert, Update, Delete are SDK functions) · Get ·
+                RangeScan (IndexScan after M5)
        schema : CreateStore · DropStore · ListStores
        auth   : Login · LogoutAll · ChangePassword · WhoAmI
        users  : CreateUser · DropUser · ListUsers · Grant · Revoke
        ops    : WatchWAL(from_lsn) · AckWAL(lsn) · FetchCheckpoint · Status · Health
 
   Batch rules
-   • a Batch = one store + list of conditions (key, expected_version | must_not_exist |
-     unmodified_since L, i.e. no version of key newer than L) + list of Put/Delete
+   • a Batch = one store + list of conditions (key, expected_version | must_exist |
+     must_not_exist | unmodified_since L, i.e. no version of key newer than L) + list of Put/Delete
    • the sequencer re-checks at commit that the Batch's store_id is live (committed state ∪
      group overlay); a dropped store → NOT_FOUND, so no write lands in a swept prefix
    • every condition is evaluated against the state BEFORE the batch; then all writes apply
@@ -458,8 +460,9 @@ is in [Deliberately not built](#deliberately-not-built-reasons).
      role, never store names or keys
 
   Limits and lifecycle (klebase.conf, one key = value per line; flags override it)
-   • defaults: key 4 KiB, value 1 MiB, 1 000 ops per Batch, message 4 MiB, 1 000 connections;
-     over a limit → INVALID_ARGUMENT or RESOURCE_EXHAUSTED, before the sequencer sees it
+   • fixed: key 1 KiB, value 1 MiB, 1 000 writes and 1 000 conditions per Batch, message 4 MiB
+     (specs/api.md, A2); setting: 1 000 connections; over a limit →
+     INVALID_ARGUMENT or RESOURCE_EXHAUSTED, before the sequencer sees it
    • the replica link has its own limit: one WatchWAL message holds one frame, up to
      max_frame_bytes + 64 KiB
    • SIGINT/SIGTERM: stop accepting, finish the open group, fsync, close the WAL, exit
@@ -933,12 +936,12 @@ in the linked spec; "accepted" means that no change is planned.
 | A dropped store cannot be restored | Restore from the archive | M9 | [catalog](specs/catalog.md), limits |
 | With every kept checkpoint damaged and old segments deleted, it does not start | A second copy: replica or archive | M5+, M9 | [retention](specs/retention.md), T7 |
 | After a failed write, a failed Sync or a full disk, writes need a restart | The process exits, so that a supervisor restarts it (issue 37) | M4a | [node](specs/node.md), N9, N10 |
-| A disk that hangs holds every write | A deadline, then "outcome unknown" | M4a | [sequencer](specs/sequencer.md), limits |
+| A disk that hangs holds every write | A deadline of 30 s, then "outcome unknown" | M4a | [api](specs/api.md), W2 |
 | The log has no hard maximum; 1 GiB only starts a checkpoint | Watch the free space | accepted | [retention](specs/retention.md), limits |
 | All data must fit in memory | Pages on disk | M6 | [node](specs/node.md), limits |
 | A long read keeps old versions in memory | 30 s deadline, paged scans | M4a | [gc](specs/gc.md), limits |
 | A process that never runs for 10 minutes never removes old versions | Fix the cause of the restarts | accepted | [gc](specs/gc.md), limits |
-| A batch is at most 8 MiB, a key at most 65,535 bytes | Final, lower limits (issues 13 and 38) | M4a | [record](specs/record.md) |
+| A batch is at most 8 MiB, a key at most 65,535 bytes | Lower, fixed limits in the server: key 1 KiB, value 1 MiB, message 4 MiB | M4a | [api](specs/api.md), A2 |
 | Each checkpoint writes the whole database, and each start loads it | Pages on disk | M6 | [checkpoint](specs/checkpoint.md), limits |
 | Many clients can get about half the possible commits (issue 60) | Measure, then maybe a short wait | M5 | [sequencer](specs/sequencer.md), S3 |
 | Write skew and phantoms, if a batch has no condition | Conditions in the client or SDK, guard keys | accepted | [conditions](specs/conditions.md), limits |
@@ -964,7 +967,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 10 | A cut-off replica keeps authorizing revoked users; HMAC key distribution undefined | M5+ | Refuse user authentication past a configurable lag limit (off in `--demo`); LogoutAll = token_epoch bump; `hmac_key_file`, the same on every node |
 | 11 | Re-seed can loop while checkpoints rotate, and leaves an LSN gap in the replica's own WAL | M5+ | Pin checkpoint and WAL floor during a re-seed; define replica checkpoints; crash-safe order: persist the checkpoint → delete old segments → new segment at checkpoint_lsn + 1 |
 | 12 | Replica "acknowledged LSN" is not defined as received or fsynced | M5+ | Fsynced only, sent with `AckWAL` |
-| 13 | Key 4 KiB and value 1 MiB limits do not fit 4 KB pages | M4a / M6 | Overflow pages, or lower limits before the API is frozen |
+| 13 | Key 4 KiB and value 1 MiB limits do not fit 4 KB pages | M6 | Decided: keys have at most 1 KiB (specs/api.md, A-D4). M6 needs overflow pages for values |
 | 14 | A replica that writes many frames per Sync can turn a crash into "valid frame after a bad one"; flow 5 says "append; fsync; mvcc.Apply" per frame, and "a torn tail is always the last frame" holds only for that | M5+ | Replica truncates at its first bad frame and fetches the rest again from the primary (re-seed if gone); choose one Sync policy (per frame or per group of frames) before the replica, since it sets the replica's recovery rule |
 | 15 | Closed: `unmodified_since(L)` below the horizon is refused; `expected_version` and `must_not_exist` are not affected (specs/gc.md, GC13) | — | — |
 | 16 | Closed: nothing is deleted before a process has written two good checkpoints (specs/retention.md, T1) | — | — |
@@ -989,7 +992,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 35 | Clients, the replica link and `/health` share one port and one 1,000-connection cap with no per-caller quota: idle unauthenticated connections block WatchWAL and fail liveness | M4a | Reserved capacity for ops RPCs and probes (row 33's listener); read-header and idle timeouts; per-address caps |
 | 36 | One Secret puts the admin password, HMAC key and replica token on every pod: a compromised replica holds the HMAC key and can mint superuser tokens, and the bootstrap password stays mounted | M4b (replica: M5+) | One Secret per role; drop the admin file after bootstrap; a minimum key length; a replica that must verify tokens without minting them needs asymmetric signatures (Ed25519, standard library), else document the risk |
 | 37 | Health says only "up": poisoned, fenced, re-seeding and stopped-on-mismatch states have no probe meaning, so a poisoned primary stays live and a fenced replica stays in `klebase-read` | M4a (readiness: M5+) | Poisoned → the process exits (fail-stop; the restart runs recovery); readiness is false while fenced, re-seeding or stopped |
-| 38 | Message and key limits are settings, but `key_len u16` and `max_frame_bytes` are format constants: a raised limit admits a Batch that never fits a frame | M4a | Check settings against the format constants at startup and refuse to start past them |
+| 38 | Decided: the key, value, batch and message limits are constants below the format limits, so no setting can pass them (specs/api.md, A-D4) | M4a | — |
 | 39 | The checkpoint header has no timeline, `cluster_id` or CRC of its last frame, so a freshly re-seeded replica cannot prove its history in the handshake; how FetchCheckpoint fits the 4 MiB message limit is unspecified (uncertain) | M5+ | History identity (cluster_id, timeline, last frame's wire CRC) in the checkpoint header; FetchCheckpoint streams chunks |
 | 40 | M4a treats loopback as the auth boundary: any local user, or a browser page using DNS rebinding against 127.0.0.1, can call DropStore | M4a / M4b | M4a: a Host header allow-list; M4b: destructive RPCs need a token even on loopback |
 | 41 | Closed: the age of history uses the monotonic clock (specs/gc.md, GC5). After a clock jump, commits can share one second for a while (specs/clock.md, limits) | — | — |
@@ -1001,7 +1004,7 @@ Rows 33–59 and the additions to rows 9, 14, 19 and 29 come from the 2026-12-26
 | 47 | The per-user Login attempt limit contradicts "Login time does not reveal them": tracking only real users enumerates them by error code, tracking every name is unbounded memory | M4b | A bounded limiter (fixed-size table) that treats unknown names like real ones |
 | 48 | "Empty WAL" is the only first-start marker, and bootstrap writes `cluster_id` and the admin in separate Batches: a crash between them leaves no superuser, ever | M4b (`cluster_id`: M5+) | Bootstrap as one group (one frame), or a bootstrap-complete marker |
 | 49 | The BFF's "three possible responses" to Save leave out OUT_OF_RANGE (L < gc_horizon): a form open longer than the retention gets an unmapped outcome (uncertain) | M5 | Map OUT_OF_RANGE to "the data changed, reload" |
-| 50 | `sess.Put` is called a Batch RPC while the RPC list has Put and Delete RPCs; "only through pkg/client" conflicts with the BFF importing `gen/klebase/v1`, which allows raw clients that skip row 28's redirect rule | M4a / M5 | Pick one RPC shape; the BFF imports only `pkg/client` (checked with `go list`) |
+| 50 | Decided: only Batch writes data (specs/api.md, A-D3). Open: the BFF importing `gen/klebase/v1` allows raw clients that skip row 28's redirect rule | M5 | The BFF imports only `pkg/client` (checked with `go list`) |
 | 51 | Closed: a delete removes a node that becomes empty (specs/btree.md, T-D2) | — | — |
 | 52 | Closed: old files go oldest first, then one directory Sync, and recovery accepts a hole that a checkpoint covers (specs/retention.md, T4, T6) | — | — |
 | 53 | Session tokens are not bound to a timeline while user_id comes from a counter that a promote can roll back: an unshipped user's token authenticates as the next user given the same id, and an acknowledged LogoutAll lost in a promote revives a stolen token | M5+ | Random user ids, or the timeline in the token; row 9's "history changed" also invalidates tokens |

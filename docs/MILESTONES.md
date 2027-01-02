@@ -54,7 +54,7 @@ One line per feature. Details and done criteria are in the milestone sections be
 | User admin RPCs; the SDK `Session` logs in | M4b |
 | Request and connection limits, config file, graceful shutdown | M4a |
 | Interactive transactions in the Go SDK (optimistic) | M4a |
-| SDK `Insert`: create-only write that fails if the key exists | M4a |
+| SDK `Insert` (fails if the key exists) and `Update` (fails if it does not) | M4a |
 | Web IDE: record editor, time-travel slider | M5 |
 | BFF (separate module): UI-shaped `bff.v1` API, HttpOnly sessions, CSP; `--demo` node control | M5 |
 | OpenMetrics endpoint and one benchmark | M5 |
@@ -421,31 +421,36 @@ Review questions
 *Demo:* a Go program runs a transaction over the network; kill and restart the node, and
 every answered write is still there.
 
-Deliverables
-- [ ] Connect-RPC service: Put, Delete, Batch, Get, RangeScan, CreateStore, DropStore,
-      ListStores, Status, Health; Status returns only counters, LSNs, (lsn, time) samples
-      and the role
-- [ ] 30 s deadline on client RPC reads → `DEADLINE_EXCEEDED`
-- [ ] Error codes as in the architecture (ABORTED, OUT_OF_RANGE, …)
-- [ ] Paged RangeScan
-- [ ] Connect interceptors for unary RPCs
-- [ ] Until M4b, client RPCs need no login, so the server refuses to listen on a
-      non-loopback address
-- [ ] `proto/klebase/v1` and public generated code in `gen/klebase/v1` (ask before adding
-      `protoc-gen-go`, `protoc-gen-connect-go` or `buf`)
-- [ ] `pkg/client`: `Conn` (one per cluster) + `Session`, the data calls and store admin
-      (CreateStore, DropStore, ListStores); never imports `internal/` (checked in CI)
-- [ ] Request limits (key, value, batch, message size) and a connection limit
-- [ ] HTTP/1.1 and h2c on one port (TLS belongs to a proxy)
+Deliverables (spec: [specs/api.md](specs/api.md); each part ends with something that runs)
+
+Part 1: one thin path
+- [ ] `proto/klebase/v1` and the public generated code in `gen/klebase/v1`; CI checks that it is
+      up to date; import rules for `internal/server`, `gen` and `pkg/client` (never `internal/`)
+- [ ] `MustExist` in the sequencer; Get returns the version
+- [ ] `internal/server`: CreateStore, Batch and Get, with the fixed limits, on HTTP/1.1 and h2c
+- [ ] `cmd/klebase`: open, listen on loopback only, stop on SIGINT and SIGTERM
+- [ ] `pkg/client`: `Conn` and `Session` with CreateStore, Put, Update and Get
+- [ ] Smoke test: write, `kill -9`, start again, read
+
+Part 2: errors and time
+- [ ] Delete, Insert and all conditions in the SDK
+- [ ] One table of error codes; "saved", "not saved" and "unknown" in the SDK
+- [ ] 30 s deadline on every request; a hanging disk gives "unknown" and does not stop reads
+- [ ] The process exits after a failed write (issue 37)
+
+Part 3: scans and stores
+- [ ] RangeScan in pages at one LSN; SDK Scan and `ScanPrefix`, with a short guide to key design
+      (separators, fixed-length numbers)
+- [ ] DropStore and ListStores
+
+Part 4: transactions
+- [ ] SDK Begin, Get and Scan at one read LSN, buffered writes, Commit as one Batch with
+      `unmodified_since`; without writes, Commit sends nothing
+
+Part 5: running it
+- [ ] Status (counters, LSNs, (lsn, time) samples and the role only) and Health
 - [ ] Config file (`klebase.conf`); flags override it
-- [ ] Graceful shutdown on SIGINT/SIGTERM
-- [ ] Go SDK transactions: Begin, Get/Scan at one read_lsn, buffered writes,
-      Commit as one Batch with `unmodified_since(read_lsn)` on every key read or written
-- [ ] SDK `Insert(k, v)` = `Put` + `must_not_exist(k)` (`ABORTED` if the key exists);
-      `Put` stays an upsert
-- [ ] SDK prefix scan (`ScanPrefix`), with a short guide to key design (separators,
-      fixed-length numbers)
-- [ ] Resolve known design issues 13, 35, 37 (poisoned), 38, 40, 50 and 54 in ARCHITECTURE.md before coding
+- [ ] Connection limit that leaves room for health checks (issue 35)
 
 Done when
 - Oracle check 12 passes (check 11 waits for M4b)
