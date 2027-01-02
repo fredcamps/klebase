@@ -42,7 +42,8 @@ type Node struct {
 // Open recovers the database in fsys into empty and starts it. Damaged checkpoints are
 // skipped and reported to log. So are, later, checkpoints that cannot be written, and a
 // failure that stops all writes. If the log file ends before a checkpoint, saved data is
-// missing, and Open returns wal.ErrCorrupt. The caller must Close the node.
+// missing, and Open returns wal.ErrCorrupt. If another node uses fsys, it returns
+// sim.ErrLocked. The caller must Close the node.
 func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*Node, error) {
 	return open(fsys, rnd, empty, log, wal.MaxSegmentLen, keepHistory)
 }
@@ -50,7 +51,16 @@ func Open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger) (*
 // open is Open with a segment size and the time to keep history.
 func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, segmentLen int64,
 	keep time.Duration,
-) (*Node, error) {
+) (_ *Node, err error) {
+	lock, err := fsys.Lock() // before anything else (spec N12)
+	if err != nil {
+		return nil, fmt.Errorf("node: open: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, lock.Close())
+		}
+	}()
 	lsns, err := checkpoint.List(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
@@ -93,7 +103,7 @@ func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, se
 		<-done
 		err := seq.Close()
 		<-reported
-		return err
+		return errors.Join(err, lock.Close())
 	})
 	return n, nil
 }

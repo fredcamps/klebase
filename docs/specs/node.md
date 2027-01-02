@@ -1,6 +1,6 @@
 # Spec: internal/node, recovery with checkpoints (M3)
 
-Status: done (2027-01-01; N10 and N11 on 2027-01-02) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: done (2027-01-01; N10 to N12 on 2027-01-02) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tier 4, known issues 31 and 44
 
 ## Goal
@@ -71,6 +71,11 @@ Full disk
   (checkpoint.md, K2), and Open removes one from before a crash, before it opens the log.
   If Open cannot remove it, that is reported, and Open continues.
 
+One process
+- N12. Open locks the directory before it reads or changes anything. If another node has it,
+  Open returns `sim.ErrLocked` and the other node is not disturbed. Close, a failed Open and
+  the end of the process release the lock (sim-memfs.md, R23).
+
 ## Changes in internal/sequencer
 
 - `Open` accepts a database at any LSN, not only an empty one, and follows N3.
@@ -105,6 +110,8 @@ Full disk
 13. An unfinished checkpoint and a full disk: Open removes it and can create a segment (N11).
 14. The crash loop of gc.md, test 8, also with a full disk, during commits, checkpoints and
    Open (N10, N11).
+15. A second Open of a directory in use is `ErrLocked` and changes no file; the first node
+   still commits. After its Close, Open works (N12). Test 5 checks a failed Open.
 
 Verification (broken versions, run by hand, not committed)
 - Applying no group after the checkpoint: tests 1 and 9 fail.
@@ -129,6 +136,9 @@ Verification (broken versions, run by hand, not committed)
   repairs a half-written frame. Open does not offer a mode for reads only.
 - N-D5 (2027-01-02): a full disk never makes the database delete more. Without space for a
   second good checkpoint, old files stay (retention.md, T1), and somebody must add space.
+- N-D6 (2027-01-02): `flock`, not a file with the process id: after `kill -9` the system
+  releases the lock, but a file would stay and block the next start. Without a lock, two
+  nodes gave the same LSN to two writes, and the log was corrupt at the next Open.
 
 ## Limits (documented, not bugs)
 
@@ -138,4 +148,5 @@ Verification (broken versions, run by hand, not committed)
   for it, and then Open fails until there is some. Not tested on a real disk.
 - Opening the log may cut a damaged last frame before N4 refuses to start. The checkpoint
   still has that data, but repair is manual.
-- Two processes can open the same directory: there is no lock yet.
+- On some network file systems the lock may not stop a node on another machine
+  (docs/DEPLOYMENT.md asks for one volume per node).

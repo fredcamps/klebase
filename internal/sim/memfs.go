@@ -32,7 +32,11 @@ type MemFS struct {
 	rng        *rand.Rand          // every crash choice; seeded, so a run replays (R14)
 	faults     FaultHook           // asked before every Write and Sync; nil: no faults
 	limit      int                 // the most bytes in all files; negative: no limit (R22)
+	lock       *memLock            // who has the directory; nil: nobody (R23)
 }
+
+// memLock is a lock on fs, while fs.lock points to it.
+type memLock struct{ fs *MemFS }
 
 // memFile is the state of one file, which outlives handles and crashes.
 type memFile struct {
@@ -145,6 +149,29 @@ func (m *MemFS) List() ([]string, error) {
 	return slices.Sorted(maps.Keys(m.files)), nil
 }
 
+// Lock takes the MemFS until the lock is closed or a crash. It fails with ErrLocked if it
+// is taken (spec R23).
+func (m *MemFS) Lock() (io.Closer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lock != nil {
+		return nil, ErrLocked
+	}
+	m.lock = &memLock{m}
+	return m.lock, nil
+}
+
+// Close releases the lock. After that, and after a crash, it returns fs.ErrClosed.
+func (l *memLock) Close() error {
+	l.fs.mu.Lock()
+	defer l.fs.mu.Unlock()
+	if l.fs.lock != l {
+		return fs.ErrClosed
+	}
+	l.fs.lock = nil
+	return nil
+}
+
 // SyncDir makes every earlier Create, Remove and Rename durable: the names as they are now
 // survive a power loss (spec R6).
 func (m *MemFS) SyncDir() error {
@@ -164,6 +191,7 @@ func (m *MemFS) PowerLoss() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gen++
+	m.lock = nil
 	names := slices.Sorted(maps.Keys(m.files))
 	for name := range m.durableDir {
 		if _, ok := m.files[name]; !ok {
@@ -192,6 +220,7 @@ func (m *MemFS) Restart() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gen++
+	m.lock = nil
 }
 
 // FlipBit simulates a disk that changes one bit by itself: it flips bit bit%8 (0 is

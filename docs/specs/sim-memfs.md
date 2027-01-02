@@ -65,6 +65,7 @@ FS
   now: creates and removes show at once, durable or not, and after a crash it shows
   what the crash left. OSFS skips subdirectories and other non-regular entries. The
   slice is the caller's to change.
+- `Lock()` (M3): only one holder of the directory at a time, see R23.
 
 File
 - Write (append at the current end), ReadAt, Truncate (shrink only), Size, Sync,
@@ -166,6 +167,10 @@ Faults (D2: a callback)
   n removes the limit. A Write over it stores the bytes that fit and returns
   `syscall.ENOSPC`. Remove, Truncate and a Rename over a file give space back at once. A
   Rewrite and a Sync need no space, and names cost nothing. A crash keeps the limit.
+- R23 (M3). `Lock()` fails with `ErrLocked` while another lock on the directory is open. It
+  ends with its Close, or with its process: a crash in MemFS. Closing it after that is
+  `fs.ErrClosed` and does not release a newer lock. OSFS calls `flock` on the root directory
+  itself, so there is no extra file. It stops only programs that also call Lock.
 - R14. All choices come from the seeded Rand: the same seed and the same operations
   give the same bytes after every crash.
 
@@ -231,6 +236,8 @@ Faults (D2: a callback)
 
 20. Free space: a Write stores only what fits and returns `ENOSPC`; Remove and Truncate give
     space back; Rewrite and Sync work on a full disk; a restart keeps the limit (R22).
+21. Lock: a second Lock is `ErrLocked`, and works after the first Close, on MemFS and OSFS.
+    After a crash of MemFS it is free, and the old lock cannot release the new one (R23).
 
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 

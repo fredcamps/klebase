@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // OSFS is the real FS: plain files in one directory, through the os package. Its
@@ -122,6 +123,22 @@ func (o *OSFS) List() ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// Lock locks the root directory itself with flock, so there is no extra file. The system
+// releases it when the process ends, also after kill -9.
+func (o *OSFS) Lock() (io.Closer, error) {
+	d, err := os.Open(o.dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			err = ErrLocked
+		}
+		return nil, errors.Join(&fs.PathError{Op: "lock", Path: o.dir, Err: err}, d.Close())
+	}
+	return d, nil
 }
 
 // Write appends p at the end of the file.

@@ -55,7 +55,15 @@ type FS interface {
 	// directory is now: every change shows at once, durable or not. The slice is the
 	// caller's to change.
 	List() ([]string, error)
+
+	// Lock takes the directory for one process, until the returned lock is closed or the
+	// process ends. It fails with ErrLocked if somebody else has it. It does not stop
+	// programs that do not call Lock.
+	Lock() (io.Closer, error)
 }
+
+// ErrLocked means that another process, or another part of this one, uses the directory.
+var ErrLocked = errors.New("sim: directory is in use")
 
 // ErrCrashed is returned by every method of a File that was open when its FS lost
 // power or restarted (spec R17).
