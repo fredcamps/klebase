@@ -771,10 +771,14 @@ scan stops with `ctx.Err()`.
 `Status` returns counters, LSNs, (LSN, time) samples and the role, never
 keys or store names.
 
-**OpenMetrics, p50 / p99.** OpenMetrics is the text format monitoring tools
-such as Prometheus read. p99 is the latency that 99% of requests beat.
-*Example:* commit p50 = 2 ms and p99 = 9 ms: 1 commit in 100 takes longer
-than 9 ms.
+**OpenMetrics.** The text format monitoring tools such as Prometheus read.
+
+**p50 / p99 (percentiles).** Sort all latencies from fast to slow. p50 is the
+one in the middle: a typical request. p99 is the one that 99% of requests
+beat: it shows the slow ones, which an average hides. It needs many samples.
+*Example:* commit p50 = 3.98 ms and p99 = 5.10 ms with one client while GC
+runs (Apple M5, step of 256 entries): 1 commit in 100 takes longer
+than 5.10 ms.
 
 **Reverse proxy.** A server that receives requests and forwards them to
 another server.
