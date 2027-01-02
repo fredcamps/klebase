@@ -35,14 +35,14 @@ type service struct {
 }
 
 // New returns a server for n that speaks HTTP/1.1, and HTTP/2 without TLS, on one port. The
-// caller chooses where it listens, and closes n after the server. Errors that no client can
-// cause are reported to log.
+// caller gives it a listener from Listen, and closes n after the server. Errors that no client
+// can cause are reported to log.
 func New(n *node.Node, log *slog.Logger) *http.Server {
 	rpc := connect.NewServer()
 	klebasev1connect.RegisterKlebaseServiceHandler(rpc, service{n, log})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc, connecthttp.WithReadMaxBytes(maxMessageLen))
-	srv := &http.Server{Handler: mux, Protocols: new(http.Protocols)}
+	srv := &http.Server{Handler: localOnly(mux), Protocols: new(http.Protocols)}
 	srv.Protocols.SetHTTP1(true)
 	srv.Protocols.SetUnencryptedHTTP2(true)
 	return srv

@@ -88,6 +88,8 @@ The process
   supervisor restarts it (issue 37).
 - P3. Until M4b it refuses to listen on an address that is not loopback. It refuses a `Host`
   that is not loopback, and requests from other web origins (`http.CrossOriginProtection`).
+  `localhost` is the only name that counts as loopback: DNS can move any other one. Other programs
+  and users on the same machine are not stopped (issue 40).
 
 Transactions (part 4)
 - X1. The first read gives the read LSN, and all later reads use it. Writes stay in the SDK.
