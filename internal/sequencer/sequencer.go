@@ -112,7 +112,8 @@ func Open(fs sim.FS, rnd sim.Rand, now func() time.Time, segmentLen int64, keep 
 }
 
 // Submit commits b and returns its LSN once it is durable and visible. If one of conds
-// is false just before b would be written, it returns ErrAborted. After ErrUnknown b
+// is false just before b would be written, it returns ErrAborted, and if b or conds use a
+// store that does not exist then, catalog.ErrNotFound. After ErrUnknown b
 // may or may not be saved; after any other error it is not. ctx can cancel only until b
 // is accepted (spec S7).
 func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (uint64, error) {

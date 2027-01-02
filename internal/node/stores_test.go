@@ -208,3 +208,36 @@ func TestSubmitRefusesSystemDB(t *testing.T) {
 		stop(t, n)
 	})
 }
+
+// Catalog spec test 5 (CT7, CT8): after a store is dropped and created again with the same
+// name, a client that read the old one cannot commit, neither with the old id nor the new one.
+func TestStoreCreatedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := sim.NewMemFS(1)
+		n, _ := start(t, mem)
+		createStore(t, n, "users", 1) // LSN 1
+		commit(t, n, 1)               // LSN 2
+		if err := n.DropStore(t.Context(), "users"); err != nil {
+			t.Fatal(err)
+		}
+		createStore(t, n, "users", 2) // LSN 4
+		for range 2 {                 // and after a restart
+			b := put("v")
+			if _, err := n.Submit(t.Context(), b); !errors.Is(err, catalog.ErrNotFound) {
+				t.Errorf("write to the old id = %v, want ErrNotFound", err)
+			}
+			b.Ops[0].StoreID = 2
+			for lsn, want := range map[uint64]error{2: sequencer.ErrAborted, 3: sequencer.ErrAborted, 4: nil} {
+				cond := sequencer.Condition{
+					Check: sequencer.UnmodifiedSince, DBID: 1, StoreID: 2, Key: []byte("other"), LSN: lsn,
+				}
+				if _, err := n.Submit(t.Context(), b, cond); !errors.Is(err, want) {
+					t.Errorf("commit after a read at %d = %v, want %v", lsn, err, want)
+				}
+			}
+			stop(t, n)
+			n, _ = start(t, mem)
+		}
+		stop(t, n)
+	})
+}

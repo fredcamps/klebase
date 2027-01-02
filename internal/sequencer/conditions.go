@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"slices"
 
+	"github.com/fredcamps/klebase/internal/catalog"
 	"github.com/fredcamps/klebase/internal/mvcc"
 	"github.com/fredcamps/klebase/internal/record"
 )
@@ -72,58 +72,102 @@ func validateConditions(conds []Condition, published uint64) error {
 	return nil
 }
 
-// check answers ErrAborted to every batch of group with a false condition and returns
-// the others (spec C1, C3). Each batch sees the ones accepted before it. UnmodifiedSince
-// below the GC horizon gets mvcc.ErrTooOld: a newer delete may be gone (GC spec, GC13).
-// After an error, rest holds every batch without an answer.
-func (s *Sequencer) check(group []request) (rest []request, err error) {
-	if !slices.ContainsFunc(group, func(r request) bool { return len(r.conds) > 0 }) {
-		return group, nil
+// state is what the next batch of a group sees: a snapshot, and over it the writes accepted
+// so far in the group.
+type state struct {
+	snap  *mvcc.Snapshot
+	known map[storeKey]version // those writes, and every key that was looked up
+}
+
+// newest returns the newest version of a key.
+func (s state) newest(db, store uint32, key []byte) (version, error) {
+	k := storeKey{db, store, string(key)}
+	v, ok := s.known[k]
+	if !ok {
+		var err error
+		v.lsn, v.live, err = s.snap.Newest(context.Background(), db, store, key)
+		if err != nil {
+			return version{}, err
+		}
+		s.known[k] = v
 	}
+	return v, nil
+}
+
+// check answers every batch of group that must not commit, and returns the others (spec C1,
+// C3). Each batch sees the ones accepted before it. After an error, rest holds every batch
+// without an answer.
+func (s *Sequencer) check(group []request) (rest []request, err error) {
 	snap := s.db.Snapshot()
 	defer snap.Release()
-	overlay := make(map[storeKey]version) // the writes accepted so far in this group
+	st := state{snap, make(map[storeKey]version)}
 	lsn := snap.LSN()
 	for i, r := range group {
-		old := slices.IndexFunc(r.conds, func(c Condition) bool {
-			return c.Check == UnmodifiedSince && c.LSN < snap.GCHorizon()
-		})
-		if old >= 0 {
-			r.reply <- result{err: fmt.Errorf("sequencer: condition %d: %w: LSN %d, horizon %d",
-				old, mvcc.ErrTooOld, r.conds[old].LSN, snap.GCHorizon())}
-			continue
-		}
-		failed, err := firstFalse(r.conds, snap, overlay)
+		refusal, err := st.refuse(r)
 		if err != nil {
 			return append(rest, group[i:]...), err
 		}
-		if failed >= 0 {
-			r.reply <- result{err: fmt.Errorf("%w: condition %d is false", ErrAborted, failed)}
+		if refusal != nil {
+			r.reply <- result{err: refusal}
 			continue
 		}
 		rest = append(rest, r)
 		lsn++
 		for _, op := range r.batch.Ops {
-			overlay[storeKey{op.DBID, op.StoreID, string(op.Key)}] = version{lsn, op.Type == record.OpPut}
+			st.known[storeKey{op.DBID, op.StoreID, string(op.Key)}] = version{lsn, op.Type == record.OpPut}
 		}
 	}
 	return rest, nil
 }
 
-// firstFalse returns the index of the first false condition, or -1.
-func firstFalse(conds []Condition, snap *mvcc.Snapshot, overlay map[storeKey]version) (int, error) {
-	for i, c := range conds {
-		v, ok := overlay[storeKey{c.DBID, c.StoreID, string(c.Key)}]
-		if !ok {
-			var err error
-			v.lsn, v.live, err = snap.Newest(context.Background(), c.DBID, c.StoreID, c.Key)
-			if err != nil {
-				return 0, fmt.Errorf("check condition %d: %w", i, err)
-			}
+// refuse returns why r must not commit, or nil. err means that the state cannot be read.
+func (s state) refuse(r request) (refusal, err error) {
+	for _, op := range r.batch.Ops {
+		if op.Type == record.OpRemoveStore {
+			continue // the conditions of the drop guard it, so that the node can retry
 		}
-		if !c.holds(v) {
-			return i, nil
+		if _, refusal, err := s.created(op.DBID, op.StoreID); refusal != nil || err != nil {
+			return refusal, err
 		}
 	}
-	return -1, nil
+	for i, c := range r.conds {
+		created, refusal, err := s.created(c.DBID, c.StoreID)
+		if refusal != nil || err != nil {
+			return refusal, err
+		}
+		if c.Check == UnmodifiedSince && c.LSN < created {
+			return fmt.Errorf("%w: condition %d: LSN %d is older than the store, created at %d",
+				ErrAborted, i, c.LSN, created), nil
+		}
+		// A newer delete may be gone (GC spec, GC13).
+		if horizon := s.snap.GCHorizon(); c.Check == UnmodifiedSince && c.LSN < horizon {
+			return fmt.Errorf("sequencer: condition %d: %w: LSN %d, horizon %d",
+				i, mvcc.ErrTooOld, c.LSN, horizon), nil
+		}
+		v, err := s.newest(c.DBID, c.StoreID, c.Key)
+		if err != nil {
+			return nil, fmt.Errorf("check condition %d: %w", i, err)
+		}
+		if !c.holds(v) {
+			return fmt.Errorf("%w: condition %d is false", ErrAborted, i), nil
+		}
+	}
+	return nil, nil
+}
+
+// created returns the LSN that created a store. If the store does not exist, refusal is
+// catalog.ErrNotFound (catalog spec, CT7). Only the stores of clients have an entry; for
+// the others the LSN is 0.
+func (s state) created(db, store uint32) (lsn uint64, refusal, err error) {
+	if db != catalog.UserDB {
+		return 0, nil, nil
+	}
+	v, err := s.newest(catalog.StoreEntry(store))
+	if err != nil {
+		return 0, nil, fmt.Errorf("look up store %d: %w", store, err)
+	}
+	if !v.live {
+		return 0, fmt.Errorf("%w: id %d", catalog.ErrNotFound, store), nil
+	}
+	return v.lsn, nil, nil
 }

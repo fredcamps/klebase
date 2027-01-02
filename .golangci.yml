@@ -80,6 +80,7 @@ linters:
           files: ["**/internal/sequencer/*.go", "!$test"]
           allow:
             - $gostd
+            - github.com/fredcamps/klebase/internal/catalog$
             - github.com/fredcamps/klebase/internal/mvcc$
             - github.com/fredcamps/klebase/internal/record$
             - github.com/fredcamps/klebase/internal/sim$

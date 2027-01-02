@@ -278,29 +278,39 @@ func TestCounterLosesNoUpdate(t *testing.T) {
 	wantGet(t, db, "n", db.Snapshot().LSN(), fmt.Sprint(clients*adds))
 }
 
-// Spec C6: if the state cannot be read, nothing is written and the sequencer stops.
+// Spec C6: if the state cannot be read, nothing is written and the sequencer stops. The
+// catalog is part of the state.
 func TestFailedLookupStopsTheSequencer(t *testing.T) {
-	damaged := engine.Mutation{Key: keys.AppendPrimary(nil, 1, 1, []byte("a"), 0), Value: []byte{0x02}}
-	tree, err := withStores(t).Apply([]engine.Mutation{damaged})
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := mvcc.New(tree)
-	s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		_, err = s.Submit(t.Context(), put("b", "1"), when(sequencer.MustNotExist, "a", 0))
-		if !errors.Is(err, sequencer.ErrStopped) {
-			t.Errorf("submit = %v, want ErrStopped", err)
-		}
-	}
-	if got := db.Snapshot().LSN(); got != 0 {
-		t.Errorf("published LSN %d, want 0", got)
-	}
-	if err := s.Close(); err != nil {
-		t.Errorf("close: %v", err)
+	for name, key := range map[string][]byte{
+		"condition": keys.AppendPrimary(nil, 1, 1, []byte("a"), 0),
+		"store":     keys.AppendPrimary(nil, 0, 1, entry(1), 0),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tree, err := withStores(t).Apply([]engine.Mutation{{Key: key, Value: []byte{0x02}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := mvcc.New(tree)
+			s, err := sequencer.Open(sim.NewMemFS(1), sim.NewSeededRand(1), time.Now, wal.MaxSegmentLen, keep, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var conds []sequencer.Condition
+			if name == "condition" {
+				conds = append(conds, when(sequencer.MustNotExist, "a", 0))
+			}
+			for range 2 {
+				if _, err = s.Submit(t.Context(), put("b", "1"), conds...); !errors.Is(err, sequencer.ErrStopped) {
+					t.Errorf("submit = %v, want ErrStopped", err)
+				}
+			}
+			if got := db.Snapshot().LSN(); got != 0 {
+				t.Errorf("published LSN %d, want 0", got)
+			}
+			if err := s.Close(); err != nil {
+				t.Errorf("close: %v", err)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,7 @@
 package sequencer_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strconv"
@@ -70,7 +71,8 @@ func TestOldVersionsAreRemoved(t *testing.T) {
 }
 
 // slowTree is a tree where every Seek takes a second of the fake clock, and fails if fail
-// is set. A step of GC is one Seek, and a commit without conditions has none.
+// is set. A step of GC is one Seek. A commit without conditions looks only in the catalog,
+// which stays fast.
 type slowTree struct {
 	engine.Snapshot
 	fail *atomic.Bool
@@ -82,6 +84,9 @@ func (s slowTree) Apply(muts []engine.Mutation) (engine.Snapshot, error) {
 }
 
 func (s slowTree) Seek(ctx context.Context, key []byte) engine.Iterator {
+	if bytes.HasPrefix(key, keys.AppendPrefix(nil, 0, 1, keys.SpacePrimary)) {
+		return s.Snapshot.Seek(ctx, key)
+	}
 	time.Sleep(time.Second)
 	if s.fail.Load() {
 		cancelled, cancel := context.WithCancel(ctx)

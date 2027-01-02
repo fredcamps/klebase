@@ -21,12 +21,13 @@ var (
 	ErrName = errors.New("catalog: invalid store name")
 )
 
-// The catalog is store 1 of the system database. The stores of clients are in the user
-// database.
+// UserDB is the database that holds the stores of clients.
+const UserDB uint32 = 1
+
+// The catalog is store 1 of the system database.
 const (
 	systemDB     uint32 = 0
 	catalogStore uint32 = 1
-	userDB       uint32 = 1
 )
 
 // The first byte of a key says what the entry is (spec "Keys").
@@ -113,8 +114,14 @@ func Drop(ctx context.Context, s *mvcc.Snapshot, name string) (record.Batch, err
 	return record.Batch{Ops: []record.Op{
 		del(byName(name)),
 		del(byID(id)),
-		{Type: record.OpRemoveStore, DBID: userDB, StoreID: id},
+		{Type: record.OpRemoveStore, DBID: UserDB, StoreID: id},
 	}}, nil
+}
+
+// StoreEntry returns where the catalog says that the store id exists. The key is live while
+// the store exists, and its version is the LSN that created the store.
+func StoreEntry(id uint32) (dbID, storeID uint32, key []byte) {
+	return systemDB, catalogStore, byID(id)
 }
 
 func validName(name string) bool {

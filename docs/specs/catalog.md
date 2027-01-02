@@ -88,6 +88,8 @@ Commit
 - CT7. The sequencer checks every store of db 1 in a batch, in its writes and conditions:
   the key `s` must be live, in the published snapshot or in a batch earlier in the group.
   If not, the batch gets `ErrNotFound` and writes nothing. The rest of the group continues.
+  A `RemoveStore` is not checked: the conditions of CT4 guard it, so a lost race is
+  `ErrAborted` and the node retries (CT5).
 - CT8. `UnmodifiedSince(L)` with L below the creation LSN of the store is `ErrAborted`: the
   client read another store with the same name, or none. The other conditions need no rule.
   The LSN in ExpectedVersion is never used twice, and MustNotExist is about the store now.

@@ -352,7 +352,7 @@ Deliverables
 - [x] `applied_lsn` published only after a whole group is applied
 - [x] GC in the sequencer, in steps of at most 256 entries with a cursor (a dropped store
       needs no steps: docs/specs/catalog.md, CT-D2)
-- [ ] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
+- [x] Sequencer re-checks store liveness at commit; a dropped store → `NOT_FOUND`
 - [x] Copy-on-write delete; empty nodes removed, small nodes not merged (done in M2)
 - [x] Time index rebuilt from each frame's `commit_unix_ms`, and saved in the checkpoint
 - [x] Add the `SetHorizon` WAL op (type 3, reserved since M1): encode, decode, validate
