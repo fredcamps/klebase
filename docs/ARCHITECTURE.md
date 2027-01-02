@@ -888,6 +888,7 @@ at the root skips nested modules. The web app (`web/`) is generated from `bff.v1
 | Locking transactions | Would stall the single sequencer behind the slowest client |
 | Key-value cache (values with expiry) | Redis does this well; it has no durability or transactions to show, and would share memory with the tree |
 | Buffer manager (Stage 1) | The tree lives in memory, so there are no pages to cache; the Stage 2 page store (M6) adds one |
+| `mmap` to keep data outside Go's heap | It moves the data but does not make it smaller, and memory must then be freed by hand: freeing a value that an old snapshot still reads crashes the process. Today Go's GC frees old nodes safely. Use `GOGC` and `GOMEMLIMIT` instead: with 1 million keys, `GOGC=25` lowered the highest heap from about 350 to 240 MiB (Apple M5). Data larger than memory needs pages on disk (M6) |
 | Query language and optimizer | A key-value API sends requests that are already plans (a point or a range on one store); SQL on top would be a separate layer |
 | Server-side transaction sessions | Server state breaks replica reads and promote |
 | Range (phantom) validation | Costs only the Batches that ask for it, but needs a range-searchable group overlay; phantoms are documented instead. Today: a guard key. Later option: check the range against the keys of recent commits (specs/conditions.md, C-D4) |
