@@ -928,6 +928,8 @@ in the linked spec; "accepted" means that no change is planned.
 | Limit | Solution | When | Details |
 |---|---|---|---|
 | A changed bit in the last log frame looks like a torn write, so that group is lost | A second copy: replica or archive | M5+, M9 | [wal](specs/wal.md), R10 |
+| A disk that says "saved" too early can lose acknowledged writes | Use a disk that honours fsync | accepted | [glossary](GLOSSARY.md#storage-and-durability), lost fsync |
+| A dropped store cannot be restored | Restore from the archive | M9 | [catalog](specs/catalog.md), limits |
 | With every kept checkpoint damaged and old segments deleted, it does not start | A second copy: replica or archive | M5+, M9 | [retention](specs/retention.md), T7 |
 | After a failed write, a failed Sync or a full disk, writes need a restart | The process exits, so that a supervisor restarts it (issue 37) | M4a | [node](specs/node.md), N9, N10 |
 | A disk that hangs holds every write | A deadline, then "outcome unknown" | M4a | [sequencer](specs/sequencer.md), limits |
@@ -936,7 +938,7 @@ in the linked spec; "accepted" means that no change is planned.
 | A long read keeps old versions in memory | 30 s deadline, paged scans | M4a | [gc](specs/gc.md), limits |
 | A process that never runs for 10 minutes never removes old versions | Fix the cause of the restarts | accepted | [gc](specs/gc.md), limits |
 | A batch is at most 8 MiB, a key at most 65,535 bytes | Final, lower limits (issues 13 and 38) | M4a | [record](specs/record.md) |
-| Each checkpoint writes the whole database | Pages on disk | M6 | [checkpoint](specs/checkpoint.md), limits |
+| Each checkpoint writes the whole database, and each start loads it | Pages on disk | M6 | [checkpoint](specs/checkpoint.md), limits |
 | Many clients can get about half the possible commits (issue 60) | Measure, then maybe a short wait | M5 | [sequencer](specs/sequencer.md), S3 |
 | Write skew and phantoms, if a batch has no condition | Conditions in the client or SDK, guard keys | accepted | [conditions](specs/conditions.md), limits |
 | Reading by time can be wrong after the clock jumped | Read by LSN | accepted | [clock](specs/clock.md), limits |
