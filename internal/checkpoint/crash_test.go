@@ -35,7 +35,7 @@ func seedCount(t *testing.T) int {
 // checkpoint reads back exactly, and every one whose Write returned nil is listed.
 func TestCrashLoop(t *testing.T) {
 	stats := map[string]int{
-		"saved": 0, "failed, listed": 0, "failed, not listed": 0, "retried": 0,
+		"saved": 0, "failed, listed": 0, "failed, not listed": 0, "retried": 0, "unfinished file left": 0,
 		"no crash": 0, "restart": 0, "power loss": 0,
 	}
 	seeds := seedCount(t)
@@ -74,8 +74,8 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		s := db.Snapshot()
 		tried[s.LSN()] = s
 
-		// A failed step followed by a crash is a crash just before that step.
-		fsys := &stepFS{FS: mem, failAt: rng.IntN(10)} // a Write has 7 steps
+		// A dead step followed by a crash is a crash just before that step.
+		fsys := &stepFS{FS: mem, failAt: rng.IntN(10), dead: rng.IntN(2) == 0} // a Write has 7 steps
 		if rng.IntN(4) == 0 {
 			op := []sim.Op{sim.OpWrite, sim.OpSync}[rng.IntN(2)]
 			mem.SetFaults(func(got sim.Op, n int) (int, error) {
@@ -97,6 +97,11 @@ func crashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			mem.PowerLoss()
 		}
 
+		if names, err := mem.List(); err != nil {
+			t.Fatal(err)
+		} else if slices.Contains(names, tmpName) {
+			stats["unfinished file left"]++
+		}
 		lsns, listErr := List(mem)
 		if listErr != nil {
 			t.Fatal(listErr)

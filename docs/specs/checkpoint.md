@@ -1,6 +1,6 @@
 # Spec: internal/checkpoint, the checkpoint file (M3)
 
-Status: done (2027-01-01) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: done (2027-01-01; K2 changed on 2027-01-02) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tier 4, known issues 7 and 45
 
 ## Goal
@@ -50,6 +50,9 @@ func Read(fs sim.FS, lsn uint64, empty engine.Snapshot) (*mvcc.DB, error)
 // RemoveBefore removes the checkpoints below lsn (retention.md, T2).
 func RemoveBefore(fs sim.FS, lsn uint64) error
 
+// RemoveUnfinished removes the file of a Write that did not finish, if there is one.
+func RemoveUnfinished(fs sim.FS) error
+
 // in internal/mvcc
 func (s *Snapshot) Entries(ctx context.Context) engine.Iterator // every raw entry
 func Restore(empty engine.Snapshot, gcHorizon uint64, samples []Sample,
@@ -62,8 +65,9 @@ Write
 - K1. Steps, in order: remove an old `checkpoint.tmp` if there is one, create it, write
   everything, Sync the file, Rename it to its final name, SyncDir.
 - K2. An error in any step is returned, and the checkpoint does not count. A Sync is
-  never retried. What is left behind is harmless: a temporary file, which the next Write
-  removes, or a complete file.
+  never retried. Write then removes `checkpoint.tmp`, because the log may need its space.
+  What a crash leaves behind is harmless: a temporary file, which the next Open (node.md,
+  N11) or Write removes, or a complete file.
 - K3. Commits continue while it writes: a snapshot never changes. It writes through a
   small buffer, so memory does not grow with the database. Cancelling ctx stops it.
 - K4. Only one Write runs at a time. The caller does not write an LSN that already has a
@@ -93,8 +97,8 @@ For the next steps
    so is a good file under another LSN's name (K5, K7).
 4. A key_len or value_len near 4 GiB is `ErrCorrupt` without reserving that memory (K5).
 5. Each rule of K6 is refused, in a file with a good crc.
-6. Each step of Write fails once: the error is returned, older checkpoints still read, and
-   the next Write works (K1, K2). A cancelled ctx stops a Write (K3).
+6. Each step of Write fails once: the error is returned, older checkpoints still read, no
+   temporary file is left, and the next Write works (K1, K2). A cancelled ctx stops a Write (K3).
 7. List returns the LSNs, newest first, and ignores other names (K8).
 8. Crash loop over `KLEBASE_SEEDS` seeds: random databases, faults and crashes during
    Write. Every listed checkpoint reads back exactly, and every one whose Write returned

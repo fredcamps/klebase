@@ -42,7 +42,17 @@ func fileName(lsn uint64) string { return fmt.Sprintf("%016x%s", lsn, suffix) }
 func Write(ctx context.Context, fsys sim.FS, snap *mvcc.Snapshot) error {
 	name := fileName(snap.LSN())
 	if err := write(ctx, fsys, snap, name); err != nil {
-		return fmt.Errorf("checkpoint: write %s: %w", name, err)
+		// The log may need the space of the unfinished file.
+		return fmt.Errorf("checkpoint: write %s: %w", name, errors.Join(err, RemoveUnfinished(fsys)))
+	}
+	return nil
+}
+
+// RemoveUnfinished removes the file of a Write that did not finish, if there is one. It
+// must not run during a Write.
+func RemoveUnfinished(fsys sim.FS) error {
+	if err := fsys.Remove(tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("checkpoint: remove unfinished file: %w", err)
 	}
 	return nil
 }
@@ -50,7 +60,7 @@ func Write(ctx context.Context, fsys sim.FS, snap *mvcc.Snapshot) error {
 // write does the steps of spec K1, in order: the final name must never point to a file
 // that is not saved.
 func write(ctx context.Context, fsys sim.FS, snap *mvcc.Snapshot, name string) error {
-	if err := fsys.Remove(tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := RemoveUnfinished(fsys); err != nil {
 		return err
 	}
 	f, err := fsys.Create(tmpName)

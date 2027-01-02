@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/fredcamps/klebase/pkg/simrand"
 )
@@ -30,6 +31,7 @@ type MemFS struct {
 	gen        uint64              // crash generation; an older handle is dead
 	rng        *rand.Rand          // every crash choice; seeded, so a run replays (R14)
 	faults     FaultHook           // asked before every Write and Sync; nil: no faults
+	limit      int                 // the most bytes in all files; negative: no limit (R22)
 }
 
 // memFile is the state of one file, which outlives handles and crashes.
@@ -69,6 +71,7 @@ func NewMemFS(seed uint64) *MemFS {
 		files:      make(map[string]*memFile),
 		durableDir: make(map[string]*memFile),
 		rng:        rand.New(simrand.NewChaCha8(seed)),
+		limit:      -1,
 	}
 }
 
@@ -218,6 +221,25 @@ func (m *MemFS) SetFaults(h FaultHook) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.faults = h
+}
+
+// SetFreeSpace lets the files grow by n more bytes. A Write over that stores what fits and
+// returns syscall.ENOSPC. Remove and Truncate give space back. A negative n removes the
+// limit (spec R22).
+func (m *MemFS) SetFreeSpace(n int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.limit = -1; n >= 0 {
+		m.limit = m.used() + int(n)
+	}
+}
+
+// used returns the bytes in all files that have a name. The caller holds m.mu.
+func (m *MemFS) used() (n int) {
+	for _, f := range m.files {
+		n += len(f.data)
+	}
+	return n
 }
 
 // fault asks the hook about op, if one is installed. The caller holds m.mu.
@@ -398,14 +420,19 @@ func (h *memHandle) check(op string) error {
 
 // Write appends p to the file. The bytes are readable at once but not durable
 // until Sync. An injected fault stores only the first keep bytes of p, clamped to
-// [0, len(p)], and returns (keep, err): a short write (spec R10).
+// [0, len(p)], and returns (keep, err): a short write (spec R10). So does a
+// full disk, with the bytes that fit (R22).
 func (h *memHandle) Write(p []byte) (int, error) {
 	h.fs.mu.Lock()
 	defer h.fs.mu.Unlock()
 	if err := h.check("write"); err != nil {
 		return 0, err
 	}
-	if keep, err := h.fs.fault(OpWrite, len(p)); err != nil {
+	keep, err := h.fs.fault(OpWrite, len(p))
+	if free := h.fs.limit - h.fs.used(); err == nil && h.fs.limit >= 0 && len(p) > free {
+		keep, err = free, syscall.ENOSPC
+	}
+	if err != nil {
 		keep = min(max(keep, 0), len(p))
 		if keep > 0 {
 			h.f.dirty(len(h.f.data) / pageSize)

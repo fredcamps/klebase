@@ -1,6 +1,6 @@
 # Spec: internal/node, recovery with checkpoints (M3)
 
-Status: done (2027-01-01) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
+Status: done (2027-01-01; N10 and N11 on 2027-01-02) · Milestone: M3 · Source: docs/MILESTONES.md "M3", docs/ARCHITECTURE.md
 Tier 4, known issues 31 and 44
 
 ## Goal
@@ -63,6 +63,14 @@ Failures
   reported once, with the cause, when it happens. Reads continue; writes need a restart. A
   normal Close reports nothing.
 
+Full disk
+- N10. A commit that does not fit stops the sequencer, as every failed write does (N9). When
+  there is space again, only a restart continues the writes. If Open itself needs space and
+  there is none, it fails with the error of the disk, and the next Open can work (N-D4).
+- N11. An unfinished checkpoint never keeps its space: a failed Write removes it
+  (checkpoint.md, K2), and Open removes one from before a crash, before it opens the log.
+  If Open cannot remove it, that is reported, and Open continues.
+
 ## Changes in internal/sequencer
 
 - `Open` accepts a database at any LSN, not only an empty one, and follows N3.
@@ -89,6 +97,14 @@ Failures
    as in the model.
 10. A failed Sync of a commit, and one of a new horizon, are each reported once before
    Close, with the cause. Later batches get `ErrStopped`, and reads still work (N9).
+11. The disk is full during a commit: `ErrUnknown` with the cause, then `ErrStopped` also
+   when there is space again. A restart on the full disk opens with every answered commit,
+   and commits work when there is space (N10).
+12. A checkpoint that does not fit is reported, and commits that need that space still work
+   (N6, N11).
+13. An unfinished checkpoint and a full disk: Open removes it and can create a segment (N11).
+14. The crash loop of gc.md, test 8, also with a full disk, during commits, checkpoints and
+   Open (N10, N11).
 
 Verification (broken versions, run by hand, not committed)
 - Applying no group after the checkpoint: tests 1 and 9 fail.
@@ -97,6 +113,8 @@ Verification (broken versions, run by hand, not committed)
 - Treating every read error as damage: test 4 fails.
 - No N4 check: test 5 fails.
 - Reporting only GC failures, or only commit failures: test 10 fails.
+- Keeping the temporary file after a failed Write: test 12 fails.
+- Open does not remove it, or only after opening the log: test 13 fails.
 
 ## Decisions
 
@@ -107,9 +125,17 @@ Verification (broken versions, run by hand, not committed)
   older checkpoint could not be used with it. M5+ decides again for a re-seeded replica.
 - N-D3 (2027-01-01): 5 minutes, a constant. Tests control the time with `testing/synctest`,
   so there is no clock parameter.
+- N-D4 (2027-01-02): after a full disk, writes need a restart, because recovery already
+  repairs a half-written frame. Open does not offer a mode for reads only.
+- N-D5 (2027-01-02): a full disk never makes the database delete more. Without space for a
+  second good checkpoint, old files stay (retention.md, T1), and somebody must add space.
 
 ## Limits (documented, not bugs)
 
+- While a checkpoint is being written, it can take the last space from the log. Then writes
+  stop until a restart.
+- MemFS lets a Rewrite work on a full disk. A file system that copies on write may need space
+  for it, and then Open fails until there is some. Not tested on a real disk.
 - Opening the log may cut a damaged last frame before N4 refuses to start. The checkpoint
   still has that data, but repair is manual.
 - Two processes can open the same directory: there is no lock yet.

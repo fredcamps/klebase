@@ -368,7 +368,7 @@ Deliverables
       append (fsyncgate, known issue 22); test: after a failed Sync and a restart without
       a crash, later acknowledged frames survive a crash; removing the rewrite fails it
       (the failed frame spans a full 4 KiB page of its own, and the test crash drops it)
-- [ ] `sim.Clock` and deterministic scheduling (evaluate the standard library's
+- [x] `sim.Clock` and deterministic scheduling (evaluate the standard library's
       `testing/synctest`) for group timers and task budgets; full-disk fault; MemFS rename
       survives a crash only after a directory Sync
 - [x] `internal/node`: startup recovery, checkpoint writer, WAL retention (known issue 31)

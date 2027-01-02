@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,11 +32,15 @@ import (
 //
 // Catalog spec test 10 (CT2, CT7, CT12): stores are also created and dropped. No answered
 // change is lost, no store shows data of another one, and a dropped store has no entries.
+//
+// Node spec test 14 (N10, N11): sometimes the disk is full, also during a restart. Open then
+// works, or fails until there is space.
 func TestGCCrashLoop(t *testing.T) {
 	stats := map[string]int{
 		"horizon moved": 0, "horizon failed": 0, "horizon recovered": 0, "versions removed": 0,
 		"checkpoint": 0, "older checkpoint used": 0, "unknown kept": 0, "unknown lost": 0,
 		"created": 0, "dropped": 0, "unknown change kept": 0, "unknown change lost": 0, "no such store": 0,
+		"disk full": 0, "disk full at open": 0,
 	}
 	seeds := seedCount(t)
 	for seed := range uint64(seeds) {
@@ -239,8 +244,17 @@ func gcCrashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		}
 		fsys.arm(0)
 		var reports bytes.Buffer
-		n, err := node.OpenLimit(fsys, sim.NewSeededRand(rng.Uint64()), btree.Empty(),
-			slog.New(slog.NewTextHandler(&reports, nil)), segmentLen, keep)
+		open := func() (*node.Node, error) {
+			return node.OpenLimit(fsys, sim.NewSeededRand(rng.Uint64()), btree.Empty(),
+				slog.New(slog.NewTextHandler(&reports, nil)), segmentLen, keep)
+		}
+		n, err := open()
+		if errors.Is(err, syscall.ENOSPC) {
+			stats["disk full at open"]++
+			fsys.SetFreeSpace(-1)
+			n, err = open()
+		}
+		fsys.SetFreeSpace(-1)
 		if err != nil {
 			t.Errorf("open: %v", err)
 			return
@@ -285,6 +299,9 @@ func gcCrashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		}
 		model.check(t, n, rng, stats)
 
+		if rng.IntN(4) == 0 {
+			fsys.SetFreeSpace(rng.Int64N(20_000))
+		}
 		horizonFailed := false
 		for range rng.IntN(16) {
 			if t.Failed() {
@@ -321,7 +338,10 @@ func gcCrashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 			if err == nil {
 				continue
 			}
-			if errors.Is(err, sequencer.ErrUnknown) && fsys.failed {
+			if errors.Is(err, syscall.ENOSPC) {
+				stats["disk full"]++
+			}
+			if errors.Is(err, sequencer.ErrUnknown) && diskFault(err) {
 				unknown, unknownStore = batch, name
 			} else if errors.Is(err, sequencer.ErrStopped) {
 				horizonFailed = true // no client got ErrUnknown, so it was not a commit
@@ -341,15 +361,25 @@ func gcCrashLoopSeed(t *testing.T, seed uint64, stats map[string]int) {
 		case 1, 2:
 			fsys.PowerLoss()
 		}
+		switch rng.IntN(3) {
+		case 0:
+			fsys.SetFreeSpace(-1)
+		case 1:
+			fsys.SetFreeSpace(rng.Int64N(60)) // too little for a new segment
+		}
 		err = n.Close()
-		if err != nil && !errors.Is(err, sim.ErrCrashed) && !errors.Is(err, sim.ErrInjected) ||
-			horizonFailed && !errors.Is(err, sim.ErrInjected) {
+		if err != nil && !errors.Is(err, sim.ErrCrashed) && !diskFault(err) || horizonFailed && !diskFault(err) {
 			t.Errorf("close, horizon failed %v: %v", horizonFailed, err)
 		}
 		if t.Failed() {
 			return
 		}
 	}
+}
+
+// diskFault reports whether err comes from a fault of the test.
+func diskFault(err error) bool {
+	return errors.Is(err, sim.ErrInjected) || errors.Is(err, syscall.ENOSPC)
 }
 
 // damageNewest sometimes flips a bit in the newest checkpoint, if the one before it is good.

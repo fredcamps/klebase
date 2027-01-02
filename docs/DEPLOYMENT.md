@@ -291,6 +291,9 @@ real consensus (Raft) is M7.
 - [ ] The volume is block storage on a local or network disk that honours
       `fsync`. Avoid NFS and FUSE-based mounts unless their `fsync` behaviour
       is documented.
+- [ ] The volume has space for at least four full copies of the data (checkpoints), plus the
+      log. If it is full, add space and restart. Never delete a `.wal` or `.ckpt` file by
+      hand: it can hold the only copy of saved data.
 - [ ] Each node has its **own** volume (`ReadWriteOnce`). Two nodes must never
       share one data directory.
 - [ ] Secret files (admin password, HMAC key, replica token) are mode `0400` or `0600`.

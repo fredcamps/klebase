@@ -87,9 +87,6 @@ func TestCleanUp(t *testing.T) {
 		mem.SetFaults(sim.FailNth(sim.OpSync, 1))
 		sleep(5 * time.Minute) // the checkpoint at 9 fails
 		mem.SetFaults(nil)
-		if err := mem.Remove("checkpoint.tmp"); err != nil {
-			t.Fatal(err)
-		}
 		wantFiles(t, mem, []uint64{5}, []uint64{1, 4, 6, 8})
 
 		work(t, n, 4)

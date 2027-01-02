@@ -283,16 +283,18 @@ func TestWrongContent(t *testing.T) {
 	}
 }
 
-// stepFS records every step that changes the disk, and fails step number failAt.
+// stepFS records every step that changes the disk, and fails step number failAt. If dead is
+// set, it fails every later step too, as if the process had stopped there.
 type stepFS struct {
 	sim.FS
 	steps  []string
 	failAt int // from 1; 0: never
+	dead   bool
 }
 
 func (s *stepFS) step(name string) error {
 	s.steps = append(s.steps, name)
-	if len(s.steps) == s.failAt {
+	if n := len(s.steps); n == s.failAt || s.dead && s.failAt > 0 && n > s.failAt {
 		return sim.ErrInjected
 	}
 	return nil
@@ -365,6 +367,9 @@ func TestFailedWrite(t *testing.T) {
 			t.Errorf("failed %s: %v, steps %v; want ErrInjected and no rename", want[failAt-1], err, fsys.steps)
 		}
 		wantRead(t, mem, first)
+		if names, err := mem.List(); err != nil || slices.Contains(names, tmpName) {
+			t.Errorf("files after a failed %s: %v, %v; want no temporary file", want[failAt-1], names, err)
+		}
 		if err := Write(t.Context(), mem, second); err != nil {
 			t.Errorf("write after a failed %s: %v", want[failAt-1], err)
 		}

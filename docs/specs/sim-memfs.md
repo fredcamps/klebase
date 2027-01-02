@@ -1,6 +1,7 @@
 # Spec: internal/sim filesystem and pkg/simrand randomness (M1)
 
-Status: done (2026-12-27; R13 on 2026-12-31, M2; R9 and R18-R21 on 2027-01-01, M3)
+Status: done (2026-12-27; R13 on 2026-12-31, M2; R9 and R18-R21 on 2027-01-01, M3;
+R22 on 2027-01-02, M3)
 · Milestone: M1 · Source: docs/MILESTONES.md "M1"
 deliverables 1 and 3, docs/ARCHITECTURE.md Tier 5
 
@@ -19,7 +20,8 @@ In M1:
 - `MemFS` (simulated, fault-injecting) and a seeded source (simulated)
 
 Not in M1: `Clock`, `Net`, the scheduler, `sim.Runtime` (M3 onwards); the
-clean-but-readable page model after a failed Sync (added in M3, R18-R20); full disk;
+clean-but-readable page model after a failed Sync (added in M3, R18-R20); full disk (added
+in M3, R22);
 the OSFS behaviour suite (deferred, K4).
 
 ## Terms
@@ -160,6 +162,10 @@ Faults (D2: a callback)
   and, where D has that byte, D too, so damage to a synced byte survives a power
   loss. Open handles stay valid and no random number is drawn. A missing name is
   `fs.ErrNotExist`; a bit outside the written size W is `fs.ErrInvalid`.
+- R22 (M3). `MemFS.SetFreeSpace(n)` lets the files grow by n more bytes in total; a negative
+  n removes the limit. A Write over it stores the bytes that fit and returns
+  `syscall.ENOSPC`. Remove, Truncate and a Rename over a file give space back at once. A
+  Rewrite and a Sync need no space, and names cost nothing. A crash keeps the limit.
 - R14. All choices come from the seeded Rand: the same seed and the same operations
   give the same bytes after every crash.
 
@@ -223,6 +229,9 @@ Faults (D2: a callback)
     new name, with the same bytes. Replacing a file, renaming it to its own name, an open
     handle and the errors behave the same on MemFS and OSFS.
 
+20. Free space: a Write stores only what fits and returns `ENOSPC`; Remove and Truncate give
+    space back; Rewrite and Sync work on a full disk; a restart keeps the limit (R22).
+
 "Many seeds" uses `KLEBASE_SEEDS` (200 when unset).
 
 ## Open decisions
@@ -239,3 +248,5 @@ Faults (D2: a callback)
   log bytes, and files stay in append mode.
 - D7 (decided 2027-01-01): names are decided one by one after a power loss (R21), which is
   stricter than a real disk and needs no link between the two names.
+- D8 (decided 2027-01-02): a size limit in MemFS, not a wrapper in one test, so the crash
+  loops can also fill the disk.

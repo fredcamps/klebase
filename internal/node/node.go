@@ -59,6 +59,10 @@ func open(fsys sim.FS, rnd sim.Rand, empty engine.Snapshot, log *slog.Logger, se
 	if err != nil {
 		return nil, fmt.Errorf("node: open: %w", err)
 	}
+	// Before the log opens, because it may need the space (spec N11).
+	if err := checkpoint.RemoveUnfinished(fsys); err != nil {
+		log.Error("unfinished checkpoint not removed", "err", err)
+	}
 	loaded := db.Snapshot().LSN()
 	seq, err := sequencer.Open(fsys, rnd, time.Now, segmentLen, keep, db)
 	if err != nil {
