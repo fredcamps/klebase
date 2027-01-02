@@ -11,10 +11,10 @@ checked change is lost, and nobody holds a lock.
 
 ```go
 type Condition struct {
-	Check         Check  // UnmodifiedSince, MustNotExist or ExpectedVersion
+	Check         Check  // UnmodifiedSince, MustNotExist, ExpectedVersion or MustExist
 	DBID, StoreID uint32
 	Key           []byte
-	LSN           uint64 // not used by MustNotExist
+	LSN           uint64 // not used by MustNotExist and MustExist
 }
 
 func (s *Sequencer) Submit(ctx context.Context, b record.Batch, conds ...Condition) (
@@ -32,7 +32,8 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
 - C2. With n the newest version of the key:
   - UnmodifiedSince(L) needs n <= L, and a delete counts as a version;
   - MustNotExist needs no version, or a delete as the newest one;
-  - ExpectedVersion(v) needs n = v and a live value.
+  - ExpectedVersion(v) needs n = v and a live value;
+  - MustExist needs a live value.
 - C3. If one condition is false, the batch gets ErrAborted, writes nothing and uses no
   LSN. The rest of the group continues. A group with no accepted batch is not written.
 - C4. ErrInvalid: an unknown check, an empty or too long key, or UnmodifiedSince(L) with
@@ -49,7 +50,8 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
 1. The demo: two clients read at one LSN and save; the first commits, the second gets
    ErrAborted, reads again and commits.
 2. Each condition against a key that never existed, is live, was rewritten or deleted.
-3. In one group: of two saves of a key, one commits; a delete then an insert both do.
+3. In one group: of two saves of a key, one commits; a delete then an insert both do. An
+   update after an insert commits, and an update after a delete does not.
 4. One false condition among several writes nothing; the other batches get LSNs without
    a gap; a group of only aborted batches writes no frame.
 5. A batch's own writes do not change its conditions.
@@ -68,6 +70,8 @@ func (s *Snapshot) Newest(ctx context.Context, db, store uint32, key []byte) (
 - C-D3 (2027-01-01): no condition-only batches before the SDK needs them (M4a).
 - C-D4 (2027-01-01): guard keys for phantoms. Later option: check a range against the
   keys of recent commits.
+- C-D5 (2027-01-02): MustExist, for Update in the SDK (api.md, A-D7). With ExpectedVersion,
+  Update would need a read first, and would fail after any other change of the key.
 
 ## Limits
 

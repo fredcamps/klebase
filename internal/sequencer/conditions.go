@@ -19,6 +19,7 @@ const (
 	UnmodifiedSince Check = iota + 1 // no version is newer than LSN
 	MustNotExist                     // the key was never written, or is deleted
 	ExpectedVersion                  // the key is live, and its version is LSN
+	MustExist                        // the key is live
 )
 
 // Condition is something a batch expects of the state before it. If it is false when
@@ -27,7 +28,7 @@ type Condition struct {
 	Check         Check
 	DBID, StoreID uint32
 	Key           []byte
-	LSN           uint64 // not used by MustNotExist
+	LSN           uint64 // not used by MustNotExist and MustExist
 }
 
 // holds reports whether c is true for a key whose newest version is v.
@@ -39,6 +40,8 @@ func (c Condition) holds(v version) bool {
 		return !v.live
 	case ExpectedVersion:
 		return v.live && v.lsn == c.LSN
+	case MustExist:
+		return v.live
 	}
 	return false
 }
@@ -60,7 +63,7 @@ type storeKey struct {
 func validateConditions(conds []Condition, published uint64) error {
 	for i, c := range conds {
 		switch {
-		case c.Check < UnmodifiedSince || c.Check > ExpectedVersion:
+		case c.Check < UnmodifiedSince || c.Check > MustExist:
 			return fmt.Errorf("%w: condition %d: unknown check %d", ErrInvalid, i, c.Check)
 		case len(c.Key) == 0 || len(c.Key) > math.MaxUint16:
 			return fmt.Errorf("%w: condition %d: key of %d bytes", ErrInvalid, i, len(c.Key))

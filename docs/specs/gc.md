@@ -82,7 +82,7 @@ Steps
 
 Conditions
 - GC13. `UnmodifiedSince(L)` with L below the horizon is `mvcc.ErrTooOld`, checked when the
-  batch commits: a newer delete may be gone. `ExpectedVersion` and `MustNotExist` do not
+  batch commits: a newer delete may be gone. The other conditions do not
   change: a key whose delete was removed does not exist.
 
 ## Acceptance criteria (one test each, written first)

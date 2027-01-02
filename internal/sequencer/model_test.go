@@ -36,7 +36,7 @@ func (m model) apply(b record.Batch, lsn uint64) {
 func (m model) randomConditional(rng *rand.Rand, published uint64) (c conditional, ok bool) {
 	c.batch, ok = randomBatch(rng), true
 	for range rng.IntN(3) {
-		cond := when(sequencer.Check(1+rng.IntN(3)), fmt.Sprintf("key%d", rng.IntN(8)), rng.Uint64N(published+1))
+		cond := when(sequencer.Check(1+rng.IntN(4)), fmt.Sprintf("key%d", rng.IntN(8)), rng.Uint64N(published+1))
 		v := m[string(cond.Key)]
 		if cond.Check == sequencer.ExpectedVersion && rng.IntN(2) == 0 {
 			cond.LSN = v.lsn // a random version is almost never the right one
@@ -48,6 +48,8 @@ func (m model) randomConditional(rng *rand.Rand, published uint64) (c conditiona
 			ok = ok && v.value == ""
 		case sequencer.ExpectedVersion:
 			ok = ok && v.value != "" && v.lsn == cond.LSN
+		case sequencer.MustExist:
+			ok = ok && v.value != ""
 		}
 		c.conds = append(c.conds, cond)
 	}

@@ -57,8 +57,8 @@ func TestTwoClientsEditOneRecord(t *testing.T) {
 
 // Spec test 2 (C2): each check against a key in each state. The published LSN is 4.
 func TestConditions(t *testing.T) {
-	const unmodified, missing, expected = sequencer.UnmodifiedSince, sequencer.MustNotExist,
-		sequencer.ExpectedVersion
+	const unmodified, missing, expected, exists = sequencer.UnmodifiedSince, sequencer.MustNotExist,
+		sequencer.ExpectedVersion, sequencer.MustExist
 	for _, tc := range []struct {
 		check sequencer.Check
 		key   string
@@ -78,6 +78,9 @@ func TestConditions(t *testing.T) {
 		{expected, "rewritten", 2, true},
 		{expected, "rewritten", 3, false},
 		{expected, "deleted", 4, false},
+		{exists, "never", 0, false},
+		{exists, "rewritten", 0, true},
+		{exists, "deleted", 0, false},
 	} {
 		s, _ := open(t, sim.NewMemFS(1))
 		mustSubmit(t, s, put("rewritten", "1"))
@@ -174,12 +177,37 @@ func TestConditionsInsideOneGroup(t *testing.T) {
 	})
 }
 
+// Spec test 3 (C1): inside one group, an update after an insert commits, and an update after
+// a delete does not.
+func TestUpdateInsideOneGroup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := sim.NewMemFS(1)
+		s, db := open(t, mem)
+		exists := []sequencer.Condition{when(sequencer.MustExist, "a", 0)}
+		answers, _ := submitAsGroup(t, mem, s, // LSN 1 is the batch before the group
+			conditional{put("a", "too early"), exists},
+			conditional{put("a", "new"), nil},
+			conditional{put("a", "updated"), exists},
+			conditional{del("a"), nil},
+			conditional{put("a", "too late"), exists},
+		)
+		want := []uint64{0, 2, 3, 4, 0} // 0: aborted
+		for i, a := range answers {
+			if a.lsn != want[i] || (want[i] == 0) != errors.Is(a.err, sequencer.ErrAborted) {
+				t.Errorf("batch %d = %d, %v; want %d", i, a.lsn, a.err, want[i])
+			}
+		}
+		wantGet(t, db, "a", 3, "updated")
+		wantGet(t, db, "a", 4, "")
+	})
+}
+
 // Spec test 6 (C4): a condition that can never be right is ErrInvalid.
 func TestBadConditions(t *testing.T) {
 	s, _ := open(t, sim.NewMemFS(1))
 	for name, c := range map[string]sequencer.Condition{
 		"no check":       when(0, "a", 0),
-		"unknown check":  when(4, "a", 0),
+		"unknown check":  when(5, "a", 0),
 		"empty key":      when(sequencer.MustNotExist, "", 0),
 		"too long key":   when(sequencer.MustNotExist, string(make([]byte, 1<<16)), 0),
 		"future version": when(sequencer.UnmodifiedSince, "a", 1),
@@ -315,7 +343,7 @@ func TestFailedLookupStopsTheSequencer(t *testing.T) {
 }
 
 // GC spec test 7 (GC13): after GC removed a delete, UnmodifiedSince from before it must not
-// pass. Only that batch is refused, and the other two checks still give the right answer,
+// pass. Only that batch is refused, and the other checks still give the right answer,
 // also for a live version from before the horizon (known issue 15).
 func TestConditionsBelowTheHorizon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -337,6 +365,8 @@ func TestConditionsBelowTheHorizon(t *testing.T) {
 			{when(sequencer.ExpectedVersion, "k", 2), sequencer.ErrAborted},
 			{when(sequencer.ExpectedVersion, "live", 1), nil},
 			{when(sequencer.MustNotExist, "k", 0), nil},
+			{when(sequencer.MustExist, "k", 0), sequencer.ErrAborted},
+			{when(sequencer.MustExist, "live", 0), nil},
 		} {
 			_, err := s.Submit(t.Context(), put("other", "v"), tc.cond)
 			if !errors.Is(err, tc.want) {
